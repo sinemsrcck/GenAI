@@ -1,0 +1,176 @@
+"""Developer Agent: generates web app files from requirements and architecture.
+
+Temporary LLM contract (until the shared LLM client is ready):
+    The agent receives any callable ``llm(prompt: str) -> str``.
+    It sends the full prompt as one string and expects the raw model text back.
+    Any exception raised by the callable is wrapped in DeveloperAgentError.
+
+The input/output data shapes used here are temporary, not the final shared schema.
+"""
+
+import json
+import re
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Callable, Optional
+
+DEFAULT_PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "developer.txt"
+
+LLMCallable = Callable[[str], str]
+
+_PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
+_WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
+
+
+class DeveloperAgentError(Exception):
+    """Raised when code generation fails or the LLM output is invalid."""
+
+
+def load_prompt_template(path: Path = DEFAULT_PROMPT_PATH) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DeveloperAgentError(f"Cannot read prompt template {str(path)!r}: {exc}") from exc
+
+
+def _check_utf8(text: str, field: str) -> None:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise DeveloperAgentError(f"{field} is not valid UTF-8 text.") from exc
+
+
+def _check_safe_path(path: str, field: str) -> None:
+    """Reject paths that are unsafe on Windows or POSIX. `field` names the path in error messages."""
+    _check_utf8(path, field)
+    if "\x00" in path:
+        raise DeveloperAgentError(f"{field} contains a NUL character: {path!r}")
+    if PurePosixPath(path).is_absolute() or PureWindowsPath(path).anchor:
+        raise DeveloperAgentError(f"{field} is an absolute path: {path!r}")
+    if ":" in path:
+        raise DeveloperAgentError(f"{field} contains ':' (NTFS alternate data stream): {path!r}")
+    parts = re.split(r"[\\/]", path)
+    if ".." in parts:
+        raise DeveloperAgentError(f"{field} contains path traversal ('..'): {path!r}")
+    for part in parts:
+        if part in ("", "."):
+            continue
+        if part[-1] in " .":
+            raise DeveloperAgentError(f"{field} has a path component ending with a space or dot: {path!r}")
+        if part.split(".")[0].rstrip(" ").upper() in _WINDOWS_RESERVED_NAMES:
+            raise DeveloperAgentError(f"{field} uses a reserved Windows device name: {path!r}")
+
+
+def _json(value, field: str) -> str:
+    try:
+        return json.dumps(value, indent=2, ensure_ascii=False)
+    except (TypeError, ValueError, RecursionError) as exc:
+        raise DeveloperAgentError(f"{field} cannot be serialized to JSON: {exc}") from exc
+
+
+def _reject_duplicate_keys(pairs: list) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise DeveloperAgentError(f"LLM response JSON has a duplicate key: {key!r}")
+        result[key] = value
+    return result
+
+
+def _expected_paths(architecture: dict) -> list:
+    files = architecture.get("files") if isinstance(architecture, dict) else None
+    if not isinstance(files, list) or not files:
+        raise DeveloperAgentError("architecture.files must be a non-empty list.")
+    paths = []
+    for i, entry in enumerate(files):
+        path = entry.get("path") if isinstance(entry, dict) else None
+        if not isinstance(path, str) or not path.strip():
+            raise DeveloperAgentError(f"architecture.files[{i}].path must be a non-empty string.")
+        _check_safe_path(path, f"architecture.files[{i}].path")
+        paths.append(path)
+    return paths
+
+
+def build_prompt(requirements: dict, architecture: dict, template: Optional[str] = None) -> str:
+    if not isinstance(requirements, dict):
+        raise DeveloperAgentError("requirements must be a JSON object (dict).")
+    _expected_paths(architecture)
+    test_ids = architecture.get("test_ids", {})
+    if not isinstance(test_ids, dict):
+        raise DeveloperAgentError("architecture.test_ids must be a JSON object (dict).")
+
+    if template is None:
+        template = load_prompt_template()
+    test_id_lines = "\n".join(f"- {name}: {value}" for name, value in test_ids.items()) or "(none)"
+    values = {
+        "REQUIREMENTS": _json(requirements, "requirements"),
+        "ARCHITECTURE": _json(architecture, "architecture"),
+        "TEST_IDS": test_id_lines,
+    }
+    # Single pass: marker-like text inside the inserted values is left unchanged.
+    return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
+
+
+def parse_response(raw: str, architecture: dict) -> list:
+    """Parse and validate the LLM output. Returns a list of {"path", "content"} dicts."""
+    expected = _expected_paths(architecture)
+
+    if not isinstance(raw, str):
+        raise DeveloperAgentError(f"LLM response must be a string, got {type(raw).__name__}.")
+    try:
+        data = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
+    except json.JSONDecodeError as exc:
+        raise DeveloperAgentError(f"LLM response is not valid JSON: {exc}") from exc
+    except RecursionError as exc:
+        raise DeveloperAgentError("LLM response JSON is nested too deeply.") from exc
+
+    if not isinstance(data, dict):
+        raise DeveloperAgentError("LLM response must be a JSON object with a 'files' key.")
+    if "files" not in data:
+        raise DeveloperAgentError("LLM response is missing the 'files' key.")
+    files = data["files"]
+    if not isinstance(files, list):
+        raise DeveloperAgentError("'files' must be a list.")
+
+    result = []
+    seen = set()
+    for i, entry in enumerate(files):
+        if not isinstance(entry, dict):
+            raise DeveloperAgentError(f"files[{i}] must be an object with 'path' and 'content'.")
+        for key in ("path", "content"):
+            if key not in entry:
+                raise DeveloperAgentError(f"files[{i}] is missing the '{key}' field.")
+            if not isinstance(entry[key], str):
+                raise DeveloperAgentError(f"files[{i}].{key} must be a string.")
+        path, content = entry["path"], entry["content"]
+        if not path.strip():
+            raise DeveloperAgentError(f"files[{i}].path is empty.")
+        _check_safe_path(path, f"files[{i}].path")
+        if path in seen:
+            raise DeveloperAgentError(f"Duplicate file in LLM response: {path!r}")
+        if path not in expected:
+            raise DeveloperAgentError(f"File not in architecture plan: {path!r}")
+        if not content.strip():
+            raise DeveloperAgentError(f"File content is empty: {path!r}")
+        _check_utf8(content, f"File content of {path!r}")
+        seen.add(path)
+        result.append({"path": path, "content": content})
+
+    missing = [p for p in expected if p not in seen]
+    if missing:
+        raise DeveloperAgentError(f"Missing files from architecture plan: {', '.join(missing)}")
+    return result
+
+
+class DeveloperAgent:
+    def __init__(self, llm: LLMCallable, prompt_template: Optional[str] = None):
+        self.llm = llm
+        self.prompt_template = prompt_template
+
+    def run(self, requirements: dict, architecture: dict) -> list:
+        """Generate the app files. Returns validated files; does not write to disk."""
+        prompt = build_prompt(requirements, architecture, self.prompt_template)
+        try:
+            raw = self.llm(prompt)
+        except Exception as exc:
+            raise DeveloperAgentError(f"LLM call failed: {exc}") from exc
+        return parse_response(raw, architecture)
