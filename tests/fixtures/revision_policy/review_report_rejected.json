@@ -1,0 +1,32 @@
+{
+  "approved": false,
+  "issues": [
+    {
+      "id": "RV-1",
+      "severity": "high",
+      "category": "security",
+      "file": "app.js",
+      "location": "renderTasks()",
+      "description": "Task text is inserted with innerHTML, so input like '<img src=x onerror=alert(1)>' runs as code (XSS).",
+      "suggestion": "Use textContent for the task text instead of innerHTML."
+    },
+    {
+      "id": "RV-2",
+      "severity": "medium",
+      "category": "accessibility",
+      "file": "index.html",
+      "location": "#todo-input",
+      "description": "The text input has no associated label; it only has a placeholder.",
+      "suggestion": "Add a <label for=\"todo-input\"> or an aria-label attribute."
+    },
+    {
+      "id": "RV-3",
+      "severity": "low",
+      "category": "maintainability",
+      "file": "app.js",
+      "location": "saveTasks(), loadTasks()",
+      "description": "The storage key 'todo.tasks' is written as a literal string in two places.",
+      "suggestion": "Define it once as a constant (const STORAGE_KEY = 'todo.tasks') and use it in both functions."
+    }
+  ]
+}
