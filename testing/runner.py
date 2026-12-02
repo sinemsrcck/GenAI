@@ -1,0 +1,250 @@
+"""Test runner: executes QA test cases against the generated app in a real browser.
+
+Takes the Developer agent's ``files`` and the QA agent's ``cases`` (see agents/qa.py)
+and produces a test_report: ``{"passed": bool, "cases": [...], "errors": [...]}``.
+Unlike agents/qa.py, nothing here is LLM-generated: every case is actually executed
+with Playwright in headless Chromium, so a model's own claim that "the app works" is
+never taken at face value.
+
+Safe execution rules (this module's part of the team's safe-execution policy, since
+it is the only module that runs untrusted, LLM-generated HTML/CSS/JS):
+  - Generated files are written to a fresh temporary directory and served only on
+    127.0.0.1 (never 0.0.0.0), on an OS-assigned port, and deleted when the run ends.
+  - Every network request the page makes is checked; anything that is not same-origin
+    with the local server is aborted, so generated code cannot reach the real network.
+  - window.alert/confirm/prompt dialogs are auto-dismissed so generated code cannot
+    block the headless browser forever.
+  - Every action and assertion has a short timeout, each case runs in its own fresh
+    browser context, and the whole run is bounded by a total time budget: a stuck or
+    infinite-looping page fails the case instead of hanging the suite.
+
+The input/output data shapes used here are temporary, not the final shared schema.
+"""
+
+import contextlib
+import functools
+import http.server
+import re
+import tempfile
+import threading
+import time
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Optional
+
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
+
+DEFAULT_ACTION_TIMEOUT_MS = 5000
+DEFAULT_TOTAL_TIMEOUT_SECONDS = 120.0
+ENTRY_FILE = "index.html"
+
+_WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
+
+
+class TestRunnerError(Exception):
+    """Raised for setup failures (bad files, server/browser launch problems).
+
+    Not raised for a test case failing: that is reported as a "failed" entry in the
+    returned test_report, not as an exception.
+    """
+
+
+def _check_safe_path(path: str, field: str) -> None:
+    """Reject paths that are unsafe on Windows or POSIX. `field` names the path in error messages."""
+    if "\x00" in path:
+        raise TestRunnerError(f"{field} contains a NUL character: {path!r}")
+    if PurePosixPath(path).is_absolute() or PureWindowsPath(path).anchor:
+        raise TestRunnerError(f"{field} is an absolute path: {path!r}")
+    if ":" in path:
+        raise TestRunnerError(f"{field} contains ':' (NTFS alternate data stream): {path!r}")
+    parts = re.split(r"[\\/]", path)
+    if ".." in parts:
+        raise TestRunnerError(f"{field} contains path traversal ('..'): {path!r}")
+    for part in parts:
+        if part in ("", "."):
+            continue
+        if part[-1] in " .":
+            raise TestRunnerError(f"{field} has a path component ending with a space or dot: {path!r}")
+        if part.split(".")[0].rstrip(" ").upper() in _WINDOWS_RESERVED_NAMES:
+            raise TestRunnerError(f"{field} uses a reserved Windows device name: {path!r}")
+
+
+def _write_files(files: list, directory: Path) -> None:
+    if not isinstance(files, list) or not files:
+        raise TestRunnerError("files must be a non-empty list.")
+    paths = set()
+    for i, entry in enumerate(files):
+        if not isinstance(entry, dict):
+            raise TestRunnerError(f"files[{i}] must be an object with 'path' and 'content'.")
+        path, content = entry.get("path"), entry.get("content")
+        if not isinstance(path, str) or not path.strip():
+            raise TestRunnerError(f"files[{i}].path must be a non-empty string.")
+        if not isinstance(content, str):
+            raise TestRunnerError(f"files[{i}].content must be a string.")
+        _check_safe_path(path, f"files[{i}].path")
+        if path in paths:
+            raise TestRunnerError(f"Duplicate path in files: {path!r}")
+        paths.add(path)
+
+        target = (directory / path).resolve()
+        if directory.resolve() not in target.parents:
+            raise TestRunnerError(f"files[{i}].path escapes the serving directory: {path!r}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    if ENTRY_FILE not in paths:
+        raise TestRunnerError(f"files must include a {ENTRY_FILE!r} entry point.")
+
+
+class _QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):  # pragma: no cover - silences per-request access logs
+        pass
+
+
+@contextlib.contextmanager
+def _serve_directory(directory: Path):
+    handler = functools.partial(_QuietHandler, directory=str(directory))
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = httpd.server_address[1]
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+        thread.join(timeout=5)
+
+
+def _selector(test_id: str) -> str:
+    return f'[data-testid="{test_id}"]'
+
+
+def _wait_for_count(locator, expected: int, timeout_ms: int) -> int:
+    """locator.count() does not auto-wait/retry, so poll it until it matches or times out."""
+    deadline = time.monotonic() + timeout_ms / 1000
+    actual = locator.count()
+    while actual != expected and time.monotonic() < deadline:
+        time.sleep(0.1)
+        actual = locator.count()
+    return actual
+
+
+def _run_step(page, step: dict, timeout_ms: int) -> None:
+    op = step["op"]
+    if op == "reload":
+        page.reload(timeout=timeout_ms)
+        return
+
+    locator = page.locator(_selector(step["test_id"])).first
+    if op == "click":
+        locator.click(timeout=timeout_ms)
+    elif op == "fill":
+        locator.fill(step["value"], timeout=timeout_ms)
+    elif op == "check":
+        locator.check(timeout=timeout_ms)
+    elif op == "uncheck":
+        locator.uncheck(timeout=timeout_ms)
+    elif op == "press":
+        locator.press(step["key"], timeout=timeout_ms)
+    elif op == "assert_visible":
+        locator.wait_for(state="visible", timeout=timeout_ms)
+    elif op == "assert_hidden":
+        locator.wait_for(state="hidden", timeout=timeout_ms)
+    elif op == "assert_checked":
+        actual = locator.is_checked(timeout=timeout_ms)
+        if actual != step["checked"]:
+            raise AssertionError(f"expected checked={step['checked']!r}, got {actual!r}")
+    elif op == "assert_count":
+        actual = _wait_for_count(locator, step["equals"], timeout_ms)
+        if actual != step["equals"]:
+            raise AssertionError(f"expected {step['equals']} matching element(s), got {actual}")
+    elif op == "assert_text":
+        locator.wait_for(state="visible", timeout=timeout_ms)
+        actual = (locator.text_content(timeout=timeout_ms) or "").strip()
+        if actual != step["equals"]:
+            raise AssertionError(f"expected text {step['equals']!r}, got {actual!r}")
+    else:
+        raise TestRunnerError(f"Unsupported op: {op!r}")
+
+
+class TestRunner:
+    def __init__(
+        self,
+        *,
+        action_timeout_ms: int = DEFAULT_ACTION_TIMEOUT_MS,
+        total_timeout_seconds: float = DEFAULT_TOTAL_TIMEOUT_SECONDS,
+        browser_type: str = "chromium",
+    ):
+        self.action_timeout_ms = action_timeout_ms
+        self.total_timeout_seconds = total_timeout_seconds
+        self.browser_type = browser_type
+
+    def run(self, files: list, cases: list) -> dict:
+        """Run every case against the given files in a real headless browser.
+
+        Returns a test_report ``{"passed", "cases", "errors"}``. Raises TestRunnerError
+        for setup problems (bad input, failure to launch); a case that fails during
+        execution is reported with status "failed", not raised.
+        """
+        if not isinstance(cases, list) or not cases:
+            raise TestRunnerError("cases must be a non-empty list.")
+
+        with tempfile.TemporaryDirectory(prefix="devcrew_qa_") as tmp:
+            directory = Path(tmp)
+            _write_files(files, directory)
+            with _serve_directory(directory) as base_url:
+                return self._run_all(base_url, cases)
+
+    def _run_all(self, base_url: str, cases: list) -> dict:
+        result_cases = []
+        errors = []
+        start = time.monotonic()
+        with sync_playwright() as p:
+            browser = getattr(p, self.browser_type).launch(headless=True)
+            try:
+                for case in cases:
+                    if time.monotonic() - start >= self.total_timeout_seconds:
+                        status, message = "failed", "Skipped: total test suite time budget exceeded."
+                    else:
+                        status, message = self._run_case(browser, base_url, case)
+                    result_cases.append({
+                        "id": case["id"],
+                        "criterion_id": case["criterion_id"],
+                        "description": case["description"],
+                        "status": status,
+                        "message": message,
+                    })
+                    if status == "failed":
+                        errors.append({"case_id": case["id"], "criterion_id": case["criterion_id"], "message": message})
+            finally:
+                browser.close()
+        return {
+            "passed": all(c["status"] == "passed" for c in result_cases),
+            "cases": result_cases,
+            "errors": errors,
+        }
+
+    def _run_case(self, browser, base_url: str, case: dict):
+        context = browser.new_context()
+        context.set_default_timeout(self.action_timeout_ms)
+        context.on("dialog", lambda dialog: dialog.dismiss())
+        # Safety: generated code can only reach the local app, never the real network.
+        context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base_url)
+                       else route.abort())
+        page = context.new_page()
+        try:
+            page.goto(f"{base_url}/{ENTRY_FILE}", timeout=self.action_timeout_ms)
+            for i, step in enumerate(case["steps"]):
+                try:
+                    _run_step(page, step, self.action_timeout_ms)
+                except PlaywrightTimeoutError as exc:
+                    return "failed", f"step[{i}] ({step['op']}) timed out: {str(exc).splitlines()[0]}"
+                except AssertionError as exc:
+                    return "failed", f"step[{i}] ({step['op']}): {exc}"
+            return "passed", ""
+        except PlaywrightError as exc:
+            return "failed", f"browser error: {exc}"
+        finally:
+            context.close()
