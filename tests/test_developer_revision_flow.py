@@ -144,7 +144,7 @@ TESTID_PATTERN = re.compile(
 )
 
 
-def testids_in(files):
+def _testids_in(files):
     found = set()
     for f in files:
         for html_value, js_value in TESTID_PATTERN.findall(f["content"]):
@@ -190,7 +190,7 @@ class TestDeveloperRevisionFlow(unittest.TestCase):
         self.assertEqual(FIXED_APP_JS.count("'todo.tasks'"), 1)
 
     def test_developer_output_is_buggy_as_reported(self):
-        self.assertNotIn("delete-btn", testids_in(self.dev_files))
+        self.assertNotIn("delete-btn", _testids_in(self.dev_files))
         app_js = next(f["content"] for f in self.dev_files if f["path"] == "app.js")
         self.assertIn("innerHTML", app_js)
 
@@ -225,8 +225,8 @@ class TestDeveloperRevisionFlow(unittest.TestCase):
         ])
 
     def test_missing_testids_fixed(self):
-        self.assertEqual(self.expected_testids - testids_in(self.dev_files), {"delete-btn"})
-        self.assertEqual(self.expected_testids - testids_in(self.result["files"]), set())
+        self.assertEqual(self.expected_testids - _testids_in(self.dev_files), {"delete-btn"})
+        self.assertEqual(self.expected_testids - _testids_in(self.result["files"]), set())
 
     def test_developer_output_not_mutated(self):
         self.assertEqual(self.dev_files, self.dev_files_snapshot)
