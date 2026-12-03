@@ -19,6 +19,7 @@ from unittest import mock
 from agents.architect import ArchitectAgent
 from agents.developer import DeveloperAgent
 from agents.qa import QAAgent, QAAgentError
+from agents.revision import RevisionAgent
 from core.schemas import validate_output
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,9 +39,79 @@ class TestManagerOrchestratorIntegration(unittest.TestCase):
     """Ceren: agents/manager.py, core/llm.py, core/orchestrator.py (run_project)."""
 
 
-@unittest.skip("waiting for the developer integration checks")
 class TestDeveloperIntegration(unittest.TestCase):
-    """Sinem."""
+    """Sinem: agents/developer.py, agents/revision.py.
+
+    Mock LLMs only. Checks the shared-schema boundaries around the Developer and Revision
+    agents; the revision details themselves are covered in tests/test_developer_revision_flow.py.
+    """
+
+    TODO_BEFORE = TODO_AFTER.parent / "before"
+    POLICY_FIXTURES = ROOT / "tests" / "fixtures" / "revision_policy"
+
+    @staticmethod
+    def read_app(folder, paths=None):
+        return [{"path": p.name, "content": p.read_text(encoding="utf-8")}
+                for p in sorted(folder.iterdir())
+                if p.is_file() and (paths is None or p.name in paths)]
+
+    def setUp(self):
+        self.requirements = validate_output("requirements", load_json(DEV_FIXTURES / "requirements.json"))
+
+    def test_architect_developer_revision_chain(self):
+        arch_llm = mock.Mock(return_value=(DEV_FIXTURES / "architecture.json").read_text(encoding="utf-8"))
+        architecture = ArchitectAgent(arch_llm).run(self.requirements)
+        self.assertEqual(validate_output("architecture", architecture), architecture)
+
+        dev_llm = mock.Mock(return_value=json.dumps({"files": self.read_app(self.TODO_BEFORE)}))
+        files = DeveloperAgent(dev_llm).run(self.requirements, architecture)
+        self.assertEqual(validate_output("files", files), files)
+
+        test_report = validate_output("test_report", load_json(DEV_FIXTURES / "test_report.json"))
+        review_report = validate_output("review_report", load_json(DEV_FIXTURES / "review_report.json"))
+
+        fixes = self.read_app(TODO_AFTER, paths={"index.html", "app.js"})
+        rev_llm = mock.Mock(return_value=json.dumps({"files": fixes}))
+        result = RevisionAgent(rev_llm).run(self.requirements, architecture, files, test_report, review_report)
+
+        self.assertEqual(validate_output("files", result["files"]), result["files"])
+        self.assertEqual([f["path"] for f in result["files"]], [f["path"] for f in files])
+        self.assertEqual(sorted(result["changed_paths"]), ["app.js", "index.html"])
+        expected = {f["path"]: f["content"] for f in self.read_app(TODO_AFTER)}
+        self.assertEqual({f["path"]: f["content"] for f in result["files"]}, expected)
+
+    def test_runner_report_to_revision(self):
+        # Same error shape as testing/runner.py: case_id, criterion_id, message only (no file/location).
+        runner_report = {
+            "passed": False,
+            "cases": [
+                {"id": "TC-1", "criterion_id": "AC-1", "description": "Adding a task with valid text",
+                 "status": "passed", "message": ""},
+                {"id": "TC-4", "criterion_id": "AC-4", "description": "Deleting a task",
+                 "status": "failed", "message": "No element found with data-testid='delete-btn'."},
+            ],
+            "errors": [
+                {"case_id": "TC-4", "criterion_id": "AC-4",
+                 "message": "No element found with data-testid='delete-btn'."},
+            ],
+        }
+        test_report = validate_output("test_report", runner_report)
+        self.assertEqual(test_report, runner_report)
+        self.assertNotIn("file", test_report["errors"][0])
+        self.assertNotIn("location", test_report["errors"][0])
+        review_report = validate_output("review_report", load_json(self.POLICY_FIXTURES / "review_report_approved.json"))
+
+        architecture = validate_output("architecture", load_json(DEV_FIXTURES / "architecture.json"))
+        files = validate_output("files", self.read_app(self.TODO_BEFORE))
+        fix = self.read_app(TODO_AFTER, paths={"app.js"})
+        rev_llm = mock.Mock(return_value=json.dumps({"files": fix}))
+        result = RevisionAgent(rev_llm).run(self.requirements, architecture, files, test_report, review_report)
+
+        prompt = rev_llm.call_args.args[0]
+        self.assertIn(json.dumps(test_report, indent=2, ensure_ascii=False), prompt)
+        self.assertIn(json.dumps(review_report, indent=2, ensure_ascii=False), prompt)
+        self.assertEqual(validate_output("files", result["files"]), result["files"])
+        self.assertEqual(result["changed_paths"], ["app.js"])
 
 
 @unittest.skip("waiting for the QA integration checks")
