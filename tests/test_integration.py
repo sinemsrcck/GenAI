@@ -23,6 +23,7 @@ from agents.revision import RevisionAgent
 from agents.reviewer import ReviewerAgent
 from core.revision_policy import decide_revision
 from core.schemas import validate_output
+from evaluation.compare import multi_agent_system
 
 ROOT = Path(__file__).resolve().parent.parent
 DEV_FIXTURES = ROOT / "tests" / "fixtures" / "developer"
@@ -180,6 +181,25 @@ class TestReviewIntegration(unittest.TestCase):
         second, _ = self.review(result["files"], json.dumps({"approved": True, "issues": []}))
         self.assertEqual(second, {"approved": True, "issues": []})
         self.assertFalse(decide_revision(test_report, second, revision_count=1)["retry"])
+
+    def test_pipeline_output_is_scored_by_the_experiment(self):
+        """A final_result from the pipeline goes into the experiment and is scored by the acceptance tests."""
+        final = validate_output("final_result", {"status": "success", "files": self.files,
+                                                 "reports": {}, "logs": [], "revisions": 0})
+        runner = mock.Mock()
+        runner.run.side_effect = lambda files, cases: {
+            "passed": True, "errors": [],
+            "cases": [{"id": c["id"], "criterion_id": c["criterion_id"], "description": c["description"],
+                       "status": "passed", "message": ""} for c in cases]}
+        system = multi_agent_system(mock.Mock(return_value="{}"), run_project=lambda request, llm: final,
+                                    runner=runner)
+        row = system("todo", 1)
+
+        self.assertTrue(row["passed"])
+        self.assertEqual(row["passed_cases"], row["total_cases"])
+        scored_files, cases = runner.run.call_args.args
+        self.assertEqual(scored_files, final["files"])
+        self.assertEqual(validate_output("test_cases", {"cases": cases}), {"cases": cases})
 
 
 @unittest.skip("waiting for core/workspace.py, core/export.py and agents/documentation.py")
