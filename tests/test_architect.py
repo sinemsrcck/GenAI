@@ -112,6 +112,10 @@ class TestPrompt(ArchitectAgentTestBase):
         for criterion in self.requirements["acceptance_criteria"]:
             self.assertIn(criterion["text"], self.prompt)
 
+    def test_contains_test_id_rules(self):
+        self.assertIn("share ONE data-testid", self.prompt)
+        self.assertIn("appears N times", self.prompt)
+
     def test_no_placeholders_left(self):
         self.assertNotRegex(self.prompt, r"\{\{[A-Z_]+\}\}")
 
