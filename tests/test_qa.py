@@ -1,0 +1,356 @@
+import datetime
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from agents.qa import (
+    ALLOWED_OPS,
+    QAAgent,
+    QAAgentError,
+    build_prompt,
+    load_prompt_template,
+    parse_response,
+)
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "qa"
+
+
+def load_fixture(name):
+    return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def response(cases):
+    return json.dumps({"cases": cases})
+
+
+class QAAgentTestBase(unittest.TestCase):
+    def setUp(self):
+        self.requirements = load_fixture("requirements.json")
+        self.architecture = load_fixture("architecture.json")
+        self.valid_cases = load_fixture("test_cases.json")["cases"]
+
+    def run_agent(self, raw):
+        llm = mock.Mock(return_value=raw)
+        return QAAgent(llm).run(self.requirements, self.architecture)
+
+    def assert_rejected(self, raw, message_part):
+        with self.assertRaises(QAAgentError) as ctx:
+            self.run_agent(raw)
+        self.assertIn(message_part, str(ctx.exception))
+
+
+class TestSuccess(QAAgentTestBase):
+    def test_returns_parsed_cases(self):
+        llm = mock.Mock(return_value=response(self.valid_cases))
+        cases = QAAgent(llm).run(self.requirements, self.architecture)
+        self.assertEqual(cases, self.valid_cases)
+        llm.assert_called_once()
+        self.assertIsInstance(llm.call_args.args[0], str)
+
+    def test_case_order_does_not_matter(self):
+        cases = self.run_agent(response(list(reversed(self.valid_cases))))
+        self.assertEqual({c["id"] for c in cases}, {c["id"] for c in self.valid_cases})
+
+    def test_extra_case_for_same_criterion_allowed(self):
+        extra = dict(self.valid_cases[0], id="TC-1b", description="Add via Enter key")
+        extra["steps"] = [
+            {"op": "fill", "test_id": "todo-input", "value": "Buy milk"},
+            {"op": "press", "test_id": "todo-input", "key": "Enter"},
+            {"op": "assert_count", "test_id": "todo-item", "equals": 1},
+        ]
+        cases = self.run_agent(response(self.valid_cases + [extra]))
+        self.assertEqual(len(cases), len(self.valid_cases) + 1)
+
+    def test_does_not_write_to_disk(self):
+        import contextlib
+        import io
+
+        @contextlib.contextmanager
+        def block_disk_writes():
+            real_open = io.open
+
+            def guarded_open(file, mode="r", *args, **kwargs):
+                if any(flag in mode for flag in "wax+"):
+                    raise AssertionError(f"File opened for writing: {file!r} (mode {mode!r})")
+                return real_open(file, mode, *args, **kwargs)
+
+            with mock.patch("io.open", guarded_open), mock.patch("builtins.open", guarded_open), \
+                    mock.patch("pathlib.Path.write_text", side_effect=AssertionError("write attempted")), \
+                    mock.patch("pathlib.Path.write_bytes", side_effect=AssertionError("write attempted")):
+                yield
+
+        with block_disk_writes():
+            cases = self.run_agent(response(self.valid_cases))
+        self.assertEqual(cases, self.valid_cases)
+
+
+class TestPrompt(QAAgentTestBase):
+    def setUp(self):
+        super().setUp()
+        self.prompt = build_prompt(self.requirements, self.architecture)
+
+    def test_contains_requirements(self):
+        self.assertIn(self.requirements["id"], self.prompt)
+        for criterion in self.requirements["acceptance_criteria"]:
+            self.assertIn(criterion["id"], self.prompt)
+            self.assertIn(criterion["text"], self.prompt)
+
+    def test_contains_test_ids(self):
+        for name, value in self.architecture["test_ids"].items():
+            self.assertIn(f"- {name}: {value}", self.prompt)
+
+    def test_no_placeholders_left(self):
+        self.assertNotIn("{{", self.prompt)
+
+    def test_prompt_sent_to_llm(self):
+        llm = mock.Mock(return_value=response(self.valid_cases))
+        QAAgent(llm).run(self.requirements, self.architecture)
+        llm.assert_called_once_with(self.prompt)
+
+    def test_custom_template(self):
+        prompt = build_prompt(self.requirements, self.architecture, template="T: {{TEST_IDS}}")
+        self.assertTrue(prompt.startswith("T: - task_input: todo-input"))
+
+    def test_missing_acceptance_criteria_rejected(self):
+        with self.assertRaises(QAAgentError):
+            build_prompt({"id": "x"}, self.architecture)
+
+    def test_missing_test_ids_rejected(self):
+        # build_prompt itself does not require test_ids to be non-empty, only well-typed;
+        # the stricter check lives in parse_response, exercised below via run().
+        architecture = dict(self.architecture)
+        architecture.pop("test_ids")
+        prompt = build_prompt(self.requirements, architecture)
+        self.assertIn("(none)", prompt)
+
+        llm = mock.Mock(return_value=response(self.valid_cases))
+        with self.assertRaises(QAAgentError) as ctx:
+            QAAgent(llm).run(self.requirements, architecture)
+        self.assertIn("architecture.test_ids must be a non-empty object", str(ctx.exception))
+
+
+class TestInvalidJson(QAAgentTestBase):
+    def test_not_json(self):
+        self.assert_rejected("Here are your tests!", "not valid JSON")
+
+    def test_markdown_fenced_json(self):
+        self.assert_rejected("```json\n" + response(self.valid_cases) + "\n```", "not valid JSON")
+
+    def test_empty_string(self):
+        self.assert_rejected("", "not valid JSON")
+
+    def test_non_string_response(self):
+        self.assert_rejected(None, "must be a string")
+
+
+class TestFieldValidation(QAAgentTestBase):
+    def test_top_level_not_object(self):
+        self.assert_rejected(json.dumps(self.valid_cases), "JSON object")
+
+    def test_missing_cases_key(self):
+        self.assert_rejected(json.dumps({"output": self.valid_cases}), "missing the 'cases' key")
+
+    def test_cases_not_list(self):
+        self.assert_rejected(json.dumps({"cases": {"TC-1": {}}}), "'cases' must be a non-empty list")
+
+    def test_empty_cases_list(self):
+        self.assert_rejected(response([]), "'cases' must be a non-empty list")
+
+    def test_entry_not_object(self):
+        self.assert_rejected(response(["TC-1"]), "cases[0] must be an object")
+
+    def test_missing_id(self):
+        case = {k: v for k, v in self.valid_cases[0].items() if k != "id"}
+        self.assert_rejected(response([case] + self.valid_cases[1:]), "missing the 'id' field")
+
+    def test_missing_criterion_id(self):
+        case = {k: v for k, v in self.valid_cases[0].items() if k != "criterion_id"}
+        self.assert_rejected(response([case] + self.valid_cases[1:]), "missing the 'criterion_id' field")
+
+    def test_missing_description(self):
+        case = {k: v for k, v in self.valid_cases[0].items() if k != "description"}
+        self.assert_rejected(response([case] + self.valid_cases[1:]), "missing the 'description' field")
+
+    def test_missing_steps(self):
+        case = {k: v for k, v in self.valid_cases[0].items() if k != "steps"}
+        self.assert_rejected(response([case] + self.valid_cases[1:]), "missing the 'steps' field")
+
+    def test_empty_description(self):
+        case = dict(self.valid_cases[0], description="  ")
+        self.assert_rejected(response([case] + self.valid_cases[1:]), "description must be a non-empty string")
+
+    def test_empty_steps_list(self):
+        case = dict(self.valid_cases[0], steps=[])
+        self.assert_rejected(response([case] + self.valid_cases[1:]), "must have a non-empty 'steps' list")
+
+
+class TestCriterionCoverage(QAAgentTestBase):
+    def test_unknown_criterion_rejected(self):
+        case = dict(self.valid_cases[0], id="TC-X", criterion_id="AC-999")
+        self.assert_rejected(response(self.valid_cases + [case]), "unknown criterion_id: 'AC-999'")
+
+    def test_missing_coverage_rejected(self):
+        self.assert_rejected(response(self.valid_cases[:-1]), "No test case covers acceptance criteria: AC-5")
+
+    def test_duplicate_case_id_rejected(self):
+        dup = dict(self.valid_cases[1], id=self.valid_cases[0]["id"])
+        self.assert_rejected(response(self.valid_cases + [dup]), "Duplicate test case id: 'TC-1'")
+
+
+class TestStepValidation(QAAgentTestBase):
+    def replace_steps(self, steps):
+        case = dict(self.valid_cases[0], steps=steps)
+        return response([case] + self.valid_cases[1:])
+
+    def test_step_not_object(self):
+        self.assert_rejected(self.replace_steps(["click todo-input"]), "step[0] must be an object")
+
+    def test_missing_op(self):
+        self.assert_rejected(self.replace_steps([{"test_id": "todo-input"}]), "missing a string 'op' field")
+
+    def test_unknown_op(self):
+        self.assert_rejected(self.replace_steps([{"op": "double_click", "test_id": "todo-input"}]),
+                              "unknown op: 'double_click'")
+
+    def test_missing_test_id(self):
+        self.assert_rejected(self.replace_steps([{"op": "click"}]), "missing a non-empty 'test_id'")
+
+    def test_blank_test_id(self):
+        self.assert_rejected(self.replace_steps([{"op": "click", "test_id": "  "}]),
+                              "missing a non-empty 'test_id'")
+
+    def test_unknown_test_id_rejected(self):
+        self.assert_rejected(self.replace_steps([{"op": "click", "test_id": "submit-btn"}]),
+                              "unknown test id: 'submit-btn'")
+
+    def test_reload_does_not_require_test_id(self):
+        cases = self.run_agent(self.replace_steps([
+            {"op": "fill", "test_id": "todo-input", "value": "x"},
+            {"op": "click", "test_id": "add-btn"},
+            {"op": "reload"},
+            {"op": "assert_count", "test_id": "todo-item", "equals": 1},
+        ]))
+        self.assertEqual(cases[0]["steps"][2], {"op": "reload"})
+
+    def test_fill_missing_value(self):
+        self.assert_rejected(self.replace_steps([{"op": "fill", "test_id": "todo-input"}]),
+                              "missing the 'value' field")
+
+    def test_fill_value_wrong_type(self):
+        self.assert_rejected(self.replace_steps([{"op": "fill", "test_id": "todo-input", "value": 5}]),
+                              "value must be of type str")
+
+    def test_assert_count_equals_wrong_type(self):
+        self.assert_rejected(
+            self.replace_steps([{"op": "assert_count", "test_id": "todo-item", "equals": "1"}]),
+            "equals must be of type int",
+        )
+
+    def test_assert_count_rejects_bool_as_int(self):
+        self.assert_rejected(
+            self.replace_steps([{"op": "assert_count", "test_id": "todo-item", "equals": True}]),
+            "equals must be of type int",
+        )
+
+    def test_assert_checked_requires_bool(self):
+        self.assert_rejected(
+            self.replace_steps([{"op": "assert_checked", "test_id": "todo-checkbox", "checked": "yes"}]),
+            "checked must be of type bool",
+        )
+
+    def test_press_requires_key(self):
+        self.assert_rejected(self.replace_steps([{"op": "press", "test_id": "todo-input"}]),
+                              "missing the 'key' field")
+
+    EXTRA_FIELD_FOR_OP = {"fill": ("value", "x"), "press": ("key", "Enter"),
+                          "assert_checked": ("checked", True), "assert_count": ("equals", 1),
+                          "assert_text": ("equals", "x")}
+
+    def test_all_ops_with_minimal_valid_step_accepted(self):
+        for op in ALLOWED_OPS:
+            with self.subTest(op=op):
+                step = {"op": op}
+                if op != "reload":
+                    step["test_id"] = "todo-checkbox" if "check" in op else "todo-input"
+                if op in self.EXTRA_FIELD_FOR_OP:
+                    field, value = self.EXTRA_FIELD_FOR_OP[op]
+                    step[field] = value
+                case = dict(self.valid_cases[0], steps=[step])
+                self.run_agent(response([case] + self.valid_cases[1:]))
+
+
+class TestLLMFailure(QAAgentTestBase):
+    def test_llm_exception_wrapped(self):
+        llm = mock.Mock(side_effect=TimeoutError("request timed out"))
+        with self.assertRaises(QAAgentError) as ctx:
+            QAAgent(llm).run(self.requirements, self.architecture)
+        self.assertIn("LLM call failed: request timed out", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
+
+
+class TestParseResponseDirect(QAAgentTestBase):
+    def test_parse_response_valid(self):
+        self.assertEqual(
+            parse_response(response(self.valid_cases), self.requirements, self.architecture),
+            self.valid_cases,
+        )
+
+
+class TestErrorWrapping(QAAgentTestBase):
+    def test_non_serializable_requirements(self):
+        requirements = dict(self.requirements, created=datetime.date(2026, 12, 1))
+        with self.assertRaises(QAAgentError) as ctx:
+            build_prompt(requirements, self.architecture)
+        self.assertIn("requirements cannot be serialized to JSON", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, TypeError)
+
+    def test_deeply_nested_response(self):
+        with self.assertRaises(QAAgentError) as ctx:
+            self.run_agent("[" * 100000 + "]" * 100000)
+        self.assertIn("nested too deeply", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, RecursionError)
+
+    def test_missing_template_file(self):
+        with self.assertRaises(QAAgentError) as ctx:
+            load_prompt_template(FIXTURES / "does_not_exist.txt")
+        self.assertIn("Cannot read prompt template", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, FileNotFoundError)
+
+    def test_template_not_utf8(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "bad.txt"
+            bad.write_bytes(b"\xff\xfe\xfa")
+            with self.assertRaises(QAAgentError) as ctx:
+                load_prompt_template(bad)
+        self.assertIsInstance(ctx.exception.__cause__, UnicodeDecodeError)
+
+
+class TestDuplicateJsonKeys(QAAgentTestBase):
+    def test_duplicate_top_level_key(self):
+        raw = response(self.valid_cases)[:-1] + ', "cases": []}'
+        self.assert_rejected(raw, "duplicate key: 'cases'")
+
+    def test_duplicate_key_in_case_entry(self):
+        raw = response(self.valid_cases).replace('"id": "TC-1"', '"id": "TC-1", "id": "TC-2"', 1)
+        self.assert_rejected(raw, "duplicate key: 'id'")
+
+
+class TestUtf8Validation(QAAgentTestBase):
+    def test_lone_surrogate_description(self):
+        case = dict(self.valid_cases[0], description="broken \ud800 text")
+        self.assert_rejected(response([case] + self.valid_cases[1:]), "description is not valid UTF-8")
+
+    def test_non_ascii_value_accepted(self):
+        case = dict(self.valid_cases[0], steps=[
+            {"op": "fill", "test_id": "todo-input", "value": "Görev al ✓"},
+            {"op": "click", "test_id": "add-btn"},
+            {"op": "assert_count", "test_id": "todo-item", "equals": 1},
+        ])
+        cases = self.run_agent(response([case] + self.valid_cases[1:]))
+        self.assertEqual(cases[0]["steps"][0]["value"], "Görev al ✓")
+
+
+if __name__ == "__main__":
+    unittest.main()

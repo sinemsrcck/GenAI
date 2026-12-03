@@ -1,0 +1,26 @@
+{
+  "id": "REQ-TODO-001",
+  "description": "A simple To-Do List web app. The user can add tasks, mark them as completed, delete them, and keep the list after the page is refreshed.",
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "text": "Typing text and clicking the 'Add' button (or pressing Enter) adds a new task to the list."
+    },
+    {
+      "id": "AC-2",
+      "text": "An empty or whitespace-only input does not add a task."
+    },
+    {
+      "id": "AC-3",
+      "text": "Clicking a task's checkbox marks it as completed and shows it with a strikethrough."
+    },
+    {
+      "id": "AC-4",
+      "text": "Clicking a task's 'Delete' button removes it from the list."
+    },
+    {
+      "id": "AC-5",
+      "text": "Tasks are saved to localStorage and are still there after the page is refreshed."
+    }
+  ]
+}

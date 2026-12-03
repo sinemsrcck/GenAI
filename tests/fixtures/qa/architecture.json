@@ -1,0 +1,44 @@
+{
+  "stack": {
+    "languages": ["HTML", "CSS", "JavaScript"],
+    "frameworks": [],
+    "storage": "localStorage"
+  },
+  "files": [
+    {
+      "path": "index.html",
+      "purpose": "Page structure: input field, add button, and task list container."
+    },
+    {
+      "path": "style.css",
+      "purpose": "Layout and styles, including the completed-task strikethrough."
+    },
+    {
+      "path": "app.js",
+      "purpose": "Adding, toggling, and deleting tasks; saving and loading from localStorage."
+    }
+  ],
+  "design": {
+    "data_model": {
+      "task": {
+        "id": "string (Date.now().toString())",
+        "text": "string",
+        "completed": "boolean"
+      }
+    },
+    "storage_key": "todo.tasks",
+    "components": [
+      "Input form (text field + Add button)",
+      "Task list (ul) with one li per task: checkbox, text, Delete button"
+    ],
+    "notes": "No external libraries. Load tasks from localStorage on DOMContentLoaded and save after every change."
+  },
+  "test_ids": {
+    "task_input": "todo-input",
+    "add_button": "add-btn",
+    "task_list": "todo-list",
+    "task_item": "todo-item",
+    "task_checkbox": "todo-checkbox",
+    "delete_button": "delete-btn"
+  }
+}

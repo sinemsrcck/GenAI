@@ -1,0 +1,11 @@
+{
+  "passed": true,
+  "cases": [
+    {"id": "TC-1", "criterion_id": "AC-1", "description": "Adding a task with valid text", "status": "passed", "message": ""},
+    {"id": "TC-2", "criterion_id": "AC-2", "description": "Submitting an empty input", "status": "passed", "message": ""},
+    {"id": "TC-3", "criterion_id": "AC-3", "description": "Marking a task as completed", "status": "passed", "message": ""},
+    {"id": "TC-4", "criterion_id": "AC-4", "description": "Deleting a task", "status": "passed", "message": ""},
+    {"id": "TC-5", "criterion_id": "AC-5", "description": "Tasks remain after the page is refreshed", "status": "passed", "message": ""}
+  ],
+  "errors": []
+}

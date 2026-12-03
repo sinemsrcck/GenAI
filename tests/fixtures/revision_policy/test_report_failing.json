@@ -1,0 +1,63 @@
+{
+  "passed": false,
+  "cases": [
+    {
+      "id": "TC-1",
+      "criterion_id": "AC-1",
+      "description": "Adding a task with valid text",
+      "status": "passed",
+      "message": ""
+    },
+    {
+      "id": "TC-2",
+      "criterion_id": "AC-2",
+      "description": "Submitting an empty input",
+      "status": "failed",
+      "message": "Clicking 'Add' with input '   ' created an empty task. Expected the list length to stay 0, got 1."
+    },
+    {
+      "id": "TC-3",
+      "criterion_id": "AC-3",
+      "description": "Marking a task as completed",
+      "status": "passed",
+      "message": ""
+    },
+    {
+      "id": "TC-4",
+      "criterion_id": "AC-4",
+      "description": "Deleting a task",
+      "status": "failed",
+      "message": "No element found with data-testid='delete-btn'."
+    },
+    {
+      "id": "TC-5",
+      "criterion_id": "AC-5",
+      "description": "Tasks remain after the page is refreshed",
+      "status": "failed",
+      "message": "localStorage['todo.tasks'] holds 2 tasks, but the list is empty after reload."
+    }
+  ],
+  "errors": [
+    {
+      "case_id": "TC-2",
+      "file": "app.js",
+      "location": "addTask()",
+      "type": "logic",
+      "message": "The input value is not trimmed and checked before a task is created."
+    },
+    {
+      "case_id": "TC-4",
+      "file": "app.js",
+      "location": "renderTasks()",
+      "type": "missing_test_id",
+      "message": "The Delete button is created without the data-testid='delete-btn' attribute."
+    },
+    {
+      "case_id": "TC-5",
+      "file": "app.js",
+      "location": "init / DOMContentLoaded",
+      "type": "logic",
+      "message": "loadTasks() is defined but never called on page load."
+    }
+  ]
+}
