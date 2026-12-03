@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Tip Calculator</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>Tip Calculator</h1>
+  <form id="tip-form" novalidate>
+    <label for="bill">Bill</label>
+    <input id="bill" data-testid="bill-input" type="number" step="any">
+    <label for="tip">Tip %</label>
+    <input id="tip" data-testid="tip-input" type="number" step="any">
+    <label for="people">People</label>
+    <input id="people" data-testid="people-input" type="number" step="1">
+    <button type="submit" data-testid="calc-btn">Calculate</button>
+  </form>
+  <p id="error" data-testid="error-msg" class="error" hidden>Please enter a bill above 0, a tip of 0 or more and at least 1 person.</p>
+  <div id="result" hidden>
+    <p>Total: <span data-testid="total-amount"></span></p>
+    <p>Per person: <span data-testid="per-person"></span></p>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

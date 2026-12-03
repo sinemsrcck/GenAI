@@ -1,0 +1,77 @@
+{
+  "id": "word_counter",
+  "title": "Word Counter",
+  "request": "Build a Word Counter web app with plain HTML, CSS and JavaScript (no libraries). It has a large text area. While the user types (no button needed), the app shows the number of words and the number of characters. A word is any run of non-space characters; spaces, tabs and new lines separate words. The character count includes spaces and new lines. Both counts start at 0. A 'Clear' button empties the text area and sets both counts back to 0. Show the counts as plain numbers only (for example 2, not '2 words'). Use exactly these data-testid values: text area 'text-input', word count 'word-count', character count 'char-count', Clear button 'clear-btn'.",
+  "criteria": [
+    {"id": "C-1", "text": "Both counts start at 0."},
+    {"id": "C-2", "text": "Words and characters are counted while typing."},
+    {"id": "C-3", "text": "Extra spaces and new lines do not create extra words."},
+    {"id": "C-4", "text": "Non-English letters are counted as one character each."},
+    {"id": "C-5", "text": "Clear empties the text and resets both counts."}
+  ],
+  "test_ids": {
+    "text_area": "text-input",
+    "word_count": "word-count",
+    "character_count": "char-count",
+    "clear_button": "clear-btn"
+  },
+  "cases": [
+    {
+      "id": "WC-1", "criterion_id": "C-1", "description": "Counts start at 0",
+      "steps": [
+        {"op": "assert_text", "test_id": "word-count", "equals": "0"},
+        {"op": "assert_text", "test_id": "char-count", "equals": "0"}
+      ]
+    },
+    {
+      "id": "WC-2", "criterion_id": "C-2", "description": "Two simple words",
+      "steps": [
+        {"op": "fill", "test_id": "text-input", "value": "Hello world"},
+        {"op": "assert_text", "test_id": "word-count", "equals": "2"},
+        {"op": "assert_text", "test_id": "char-count", "equals": "11"}
+      ]
+    },
+    {
+      "id": "WC-3", "criterion_id": "C-3", "description": "Leading, trailing and repeated spaces",
+      "steps": [
+        {"op": "fill", "test_id": "text-input", "value": "  many   spaces here  "},
+        {"op": "assert_text", "test_id": "word-count", "equals": "3"},
+        {"op": "assert_text", "test_id": "char-count", "equals": "22"}
+      ]
+    },
+    {
+      "id": "WC-4", "criterion_id": "C-3", "description": "New lines separate words",
+      "steps": [
+        {"op": "fill", "test_id": "text-input", "value": "one\ntwo three"},
+        {"op": "assert_text", "test_id": "word-count", "equals": "3"},
+        {"op": "assert_text", "test_id": "char-count", "equals": "13"}
+      ]
+    },
+    {
+      "id": "WC-5", "criterion_id": "C-3", "description": "Only spaces is zero words",
+      "steps": [
+        {"op": "fill", "test_id": "text-input", "value": "    "},
+        {"op": "assert_text", "test_id": "word-count", "equals": "0"},
+        {"op": "assert_text", "test_id": "char-count", "equals": "4"}
+      ]
+    },
+    {
+      "id": "WC-6", "criterion_id": "C-4", "description": "Turkish letters",
+      "steps": [
+        {"op": "fill", "test_id": "text-input", "value": "Çok güzel"},
+        {"op": "assert_text", "test_id": "word-count", "equals": "2"},
+        {"op": "assert_text", "test_id": "char-count", "equals": "9"}
+      ]
+    },
+    {
+      "id": "WC-7", "criterion_id": "C-5", "description": "Clear resets everything",
+      "steps": [
+        {"op": "fill", "test_id": "text-input", "value": "some text to clear"},
+        {"op": "assert_text", "test_id": "word-count", "equals": "4"},
+        {"op": "click", "test_id": "clear-btn"},
+        {"op": "assert_text", "test_id": "word-count", "equals": "0"},
+        {"op": "assert_text", "test_id": "char-count", "equals": "0"}
+      ]
+    }
+  ]
+}

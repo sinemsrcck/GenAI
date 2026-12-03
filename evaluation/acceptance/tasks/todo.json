@@ -1,0 +1,97 @@
+{
+  "id": "todo",
+  "title": "To-Do List",
+  "request": "Build a To-Do List web app with plain HTML, CSS and JavaScript (no libraries). The user types a task into a text field and adds it by clicking an 'Add' button or pressing Enter. Empty or whitespace-only text must not be added. Each task shows its text, a checkbox to mark it completed (completed tasks are shown with a strikethrough), and a 'Delete' button that removes it. Tasks and their completed state are saved in localStorage and are still there after the page is refreshed. Use exactly these data-testid values: text field 'todo-input', Add button 'add-btn', list container 'todo-list', every task row 'todo-item', the element that holds only the task text 'todo-text', every task checkbox 'todo-checkbox', every Delete button 'delete-btn'. Repeated elements share the same data-testid.",
+  "criteria": [
+    {"id": "A-1", "text": "Clicking Add adds the typed task to the list with its text."},
+    {"id": "A-2", "text": "Pressing Enter in the text field adds the task."},
+    {"id": "A-3", "text": "Empty or whitespace-only text does not add a task."},
+    {"id": "A-4", "text": "A task can be marked completed with its checkbox."},
+    {"id": "A-5", "text": "The Delete button removes only its own task."},
+    {"id": "A-6", "text": "Tasks and their completed state survive a page refresh."}
+  ],
+  "test_ids": {
+    "task_input": "todo-input",
+    "add_button": "add-btn",
+    "task_list": "todo-list",
+    "task_item": "todo-item",
+    "task_text": "todo-text",
+    "task_checkbox": "todo-checkbox",
+    "delete_button": "delete-btn"
+  },
+  "cases": [
+    {
+      "id": "TODO-1", "criterion_id": "A-1", "description": "Add a task with the Add button",
+      "steps": [
+        {"op": "assert_count", "test_id": "todo-item", "equals": 0},
+        {"op": "fill", "test_id": "todo-input", "value": "Buy milk"},
+        {"op": "click", "test_id": "add-btn"},
+        {"op": "assert_count", "test_id": "todo-item", "equals": 1},
+        {"op": "assert_text", "test_id": "todo-text", "equals": "Buy milk"}
+      ]
+    },
+    {
+      "id": "TODO-2", "criterion_id": "A-2", "description": "Add a task with the Enter key",
+      "steps": [
+        {"op": "fill", "test_id": "todo-input", "value": "Call mom"},
+        {"op": "press", "test_id": "todo-input", "key": "Enter"},
+        {"op": "assert_count", "test_id": "todo-item", "equals": 1},
+        {"op": "assert_text", "test_id": "todo-text", "equals": "Call mom"}
+      ]
+    },
+    {
+      "id": "TODO-3", "criterion_id": "A-3", "description": "Empty and whitespace-only text is not added",
+      "steps": [
+        {"op": "click", "test_id": "add-btn"},
+        {"op": "fill", "test_id": "todo-input", "value": "   "},
+        {"op": "click", "test_id": "add-btn"},
+        {"op": "assert_count", "test_id": "todo-item", "equals": 0}
+      ]
+    },
+    {
+      "id": "TODO-4", "criterion_id": "A-4", "description": "Mark a task as completed",
+      "steps": [
+        {"op": "fill", "test_id": "todo-input", "value": "Read a book"},
+        {"op": "click", "test_id": "add-btn"},
+        {"op": "assert_checked", "test_id": "todo-checkbox", "checked": false},
+        {"op": "check", "test_id": "todo-checkbox"},
+        {"op": "assert_checked", "test_id": "todo-checkbox", "checked": true}
+      ]
+    },
+    {
+      "id": "TODO-5", "criterion_id": "A-5", "description": "Delete removes only the clicked task",
+      "steps": [
+        {"op": "fill", "test_id": "todo-input", "value": "First"},
+        {"op": "click", "test_id": "add-btn"},
+        {"op": "fill", "test_id": "todo-input", "value": "Second"},
+        {"op": "click", "test_id": "add-btn"},
+        {"op": "assert_count", "test_id": "todo-item", "equals": 2},
+        {"op": "click", "test_id": "delete-btn"},
+        {"op": "assert_count", "test_id": "todo-item", "equals": 1},
+        {"op": "assert_text", "test_id": "todo-text", "equals": "Second"}
+      ]
+    },
+    {
+      "id": "TODO-6", "criterion_id": "A-6", "description": "Tasks are still there after a refresh",
+      "steps": [
+        {"op": "fill", "test_id": "todo-input", "value": "Water plants"},
+        {"op": "click", "test_id": "add-btn"},
+        {"op": "fill", "test_id": "todo-input", "value": "Pay rent"},
+        {"op": "click", "test_id": "add-btn"},
+        {"op": "reload"},
+        {"op": "assert_count", "test_id": "todo-item", "equals": 2},
+        {"op": "assert_text", "test_id": "todo-text", "equals": "Water plants"}
+      ]
+    },
+    {
+      "id": "TODO-7", "criterion_id": "A-6", "description": "Completed state is still there after a refresh",
+      "steps": [
+        {"op": "fill", "test_id": "todo-input", "value": "Go running"},
+        {"op": "click", "test_id": "add-btn"},
+        {"op": "check", "test_id": "todo-checkbox"},
+        {"op": "reload"},
+        {"op": "assert_checked", "test_id": "todo-checkbox", "checked": true}
+      ]
+    }
+  ]
+}
