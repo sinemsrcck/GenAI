@@ -27,6 +27,16 @@ RULES
 4. test_ids keys are snake_case element names (e.g. "add_button").
    test_ids values are kebab-case (lowercase letters, digits and hyphens only) and unique (e.g. "add-btn").
 5. Every file path must be unique and relative (no leading "/", no "..").
+6. Repeated elements (every list item, and each button/checkbox inside an item) share ONE data-testid value;
+   never numbered values like "item-1", "item-2". Tests count them.
+7. The QA agent can only: fill, click, press a key, check/uncheck, reload the page, and assert that a test-id
+   element is visible/hidden, checked, has an exact text, or appears N times.
+   So every acceptance criterion must be checkable with these: give an element for every displayed result or value,
+   for every error/validation message, and for every repeated item that is counted.
+8. Only interactive or checked elements get a test id (usually 4 to 12); no ids on layout wrappers.
+9. Set design.storage_key if and only if stack.storage is "localStorage".
 
 EXAMPLE OUTPUT (for a simple counter app)
 {"stack": {"languages": ["HTML", "CSS", "JavaScript"], "frameworks": [], "storage": null}, "files": [{"path": "index.html", "purpose": "Page with the counter value and buttons."}, {"path": "style.css", "purpose": "Layout and button styles."}, {"path": "app.js", "purpose": "Increment, decrement and reset logic."}], "design": {"data_model": {"count": "number"}, "components": ["Counter display", "Increment, Decrement and Reset buttons"], "notes": "Counter starts at 0 and is not saved."}, "test_ids": {"counter_value": "counter-value", "increment_button": "increment-btn", "decrement_button": "decrement-btn", "reset_button": "reset-btn"}}
+
+BAD: "test_ids": {"item_1": "item-1", "item_2": "item-2"} is wrong; use {"task_item": "task-item"}.
