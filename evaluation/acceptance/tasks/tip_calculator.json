@@ -1,0 +1,100 @@
+{
+  "id": "tip_calculator",
+  "title": "Tip Calculator",
+  "request": "Build a Tip Calculator web app with plain HTML, CSS and JavaScript (no libraries). The user enters the bill amount, the tip percentage and the number of people, then clicks a 'Calculate' button (pressing Enter in any field also calculates). The app shows the total including tip and the amount each person pays. Show both as plain numbers with exactly two decimals and no currency sign, for example 115.00 and 57.50 (round to the nearest cent). If the bill is empty or not greater than 0, the tip is empty or negative, or the number of people is not a whole number of at least 1, show an error message and do not show a result; after a valid calculation the error message is hidden. Use exactly these data-testid values: bill field 'bill-input', tip percentage field 'tip-input', people field 'people-input', Calculate button 'calc-btn', total 'total-amount', amount per person 'per-person', error message 'error-msg'.",
+  "criteria": [
+    {"id": "B-1", "text": "Total and per-person amounts are calculated correctly with two decimals."},
+    {"id": "B-2", "text": "Amounts are rounded to the nearest cent."},
+    {"id": "B-3", "text": "A tip of 0 percent is allowed."},
+    {"id": "B-4", "text": "Pressing Enter calculates like the button."},
+    {"id": "B-5", "text": "Invalid input shows an error message."},
+    {"id": "B-6", "text": "A valid calculation hides an earlier error message."}
+  ],
+  "test_ids": {
+    "bill_input": "bill-input",
+    "tip_input": "tip-input",
+    "people_input": "people-input",
+    "calculate_button": "calc-btn",
+    "total_amount": "total-amount",
+    "per_person_amount": "per-person",
+    "error_message": "error-msg"
+  },
+  "cases": [
+    {
+      "id": "TIP-1", "criterion_id": "B-1", "description": "100 with 15% tip split by 2",
+      "steps": [
+        {"op": "fill", "test_id": "bill-input", "value": "100"},
+        {"op": "fill", "test_id": "tip-input", "value": "15"},
+        {"op": "fill", "test_id": "people-input", "value": "2"},
+        {"op": "click", "test_id": "calc-btn"},
+        {"op": "assert_text", "test_id": "total-amount", "equals": "115.00"},
+        {"op": "assert_text", "test_id": "per-person", "equals": "57.50"}
+      ]
+    },
+    {
+      "id": "TIP-2", "criterion_id": "B-2", "description": "50 with 10% tip split by 3 is rounded",
+      "steps": [
+        {"op": "fill", "test_id": "bill-input", "value": "50"},
+        {"op": "fill", "test_id": "tip-input", "value": "10"},
+        {"op": "fill", "test_id": "people-input", "value": "3"},
+        {"op": "click", "test_id": "calc-btn"},
+        {"op": "assert_text", "test_id": "total-amount", "equals": "55.00"},
+        {"op": "assert_text", "test_id": "per-person", "equals": "18.33"}
+      ]
+    },
+    {
+      "id": "TIP-3", "criterion_id": "B-3", "description": "0% tip",
+      "steps": [
+        {"op": "fill", "test_id": "bill-input", "value": "80"},
+        {"op": "fill", "test_id": "tip-input", "value": "0"},
+        {"op": "fill", "test_id": "people-input", "value": "4"},
+        {"op": "click", "test_id": "calc-btn"},
+        {"op": "assert_text", "test_id": "total-amount", "equals": "80.00"},
+        {"op": "assert_text", "test_id": "per-person", "equals": "20.00"}
+      ]
+    },
+    {
+      "id": "TIP-4", "criterion_id": "B-4", "description": "Enter in the people field calculates",
+      "steps": [
+        {"op": "fill", "test_id": "bill-input", "value": "42.5"},
+        {"op": "fill", "test_id": "tip-input", "value": "20"},
+        {"op": "fill", "test_id": "people-input", "value": "1"},
+        {"op": "press", "test_id": "people-input", "key": "Enter"},
+        {"op": "assert_text", "test_id": "per-person", "equals": "51.00"}
+      ]
+    },
+    {
+      "id": "TIP-5", "criterion_id": "B-5", "description": "Empty bill shows an error",
+      "steps": [
+        {"op": "fill", "test_id": "tip-input", "value": "10"},
+        {"op": "fill", "test_id": "people-input", "value": "2"},
+        {"op": "click", "test_id": "calc-btn"},
+        {"op": "assert_visible", "test_id": "error-msg"}
+      ]
+    },
+    {
+      "id": "TIP-6", "criterion_id": "B-5", "description": "Zero people shows an error",
+      "steps": [
+        {"op": "fill", "test_id": "bill-input", "value": "60"},
+        {"op": "fill", "test_id": "tip-input", "value": "10"},
+        {"op": "fill", "test_id": "people-input", "value": "0"},
+        {"op": "click", "test_id": "calc-btn"},
+        {"op": "assert_visible", "test_id": "error-msg"}
+      ]
+    },
+    {
+      "id": "TIP-7", "criterion_id": "B-6", "description": "Fixing the input hides the error",
+      "steps": [
+        {"op": "fill", "test_id": "bill-input", "value": "-5"},
+        {"op": "fill", "test_id": "tip-input", "value": "10"},
+        {"op": "fill", "test_id": "people-input", "value": "2"},
+        {"op": "click", "test_id": "calc-btn"},
+        {"op": "assert_visible", "test_id": "error-msg"},
+        {"op": "fill", "test_id": "bill-input", "value": "20"},
+        {"op": "click", "test_id": "calc-btn"},
+        {"op": "assert_hidden", "test_id": "error-msg"},
+        {"op": "assert_text", "test_id": "per-person", "equals": "11.00"}
+      ]
+    }
+  ]
+}
