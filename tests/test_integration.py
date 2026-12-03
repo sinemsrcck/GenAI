@@ -20,6 +20,8 @@ from agents.architect import ArchitectAgent
 from agents.developer import DeveloperAgent
 from agents.qa import QAAgent, QAAgentError
 from agents.revision import RevisionAgent
+from agents.reviewer import ReviewerAgent
+from core.revision_policy import decide_revision
 from core.schemas import validate_output
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -119,9 +121,65 @@ class TestQAIntegration(unittest.TestCase):
     """Irem."""
 
 
-@unittest.skip("waiting for the review module")
 class TestReviewIntegration(unittest.TestCase):
-    """Zeynep."""
+    """Zeynep: agents/reviewer.py.
+
+    Mock LLMs only. Developer files -> Reviewer -> review_report (shared schema) ->
+    revision policy and Revision agent.
+    """
+
+    TODO_BEFORE = TODO_AFTER.parent / "before"
+
+    @staticmethod
+    def read_app(folder, paths=None):
+        return [{"path": p.name, "content": p.read_text(encoding="utf-8")}
+                for p in sorted(folder.iterdir())
+                if p.is_file() and not p.name.startswith(".") and (paths is None or p.name in paths)]
+
+    def setUp(self):
+        self.requirements = validate_output("requirements", load_json(DEV_FIXTURES / "requirements.json"))
+        self.architecture = validate_output("architecture", load_json(DEV_FIXTURES / "architecture.json"))
+        dev_llm = mock.Mock(return_value=json.dumps({"files": self.read_app(self.TODO_BEFORE)}))
+        self.files = DeveloperAgent(dev_llm).run(self.requirements, self.architecture)
+
+    def review(self, files, raw):
+        llm = mock.Mock(return_value=raw)
+        return ReviewerAgent(llm).run(self.requirements, self.architecture, files), llm
+
+    def test_developer_to_reviewer_matches_schema(self):
+        raw = (DEV_FIXTURES / "review_report.json").read_text(encoding="utf-8")
+        report, llm = self.review(self.files, raw)
+
+        self.assertEqual(validate_output("review_report", report), report)
+        self.assertFalse(report["approved"])
+        severities = {i["severity"] for i in report["issues"]}
+        self.assertLessEqual(severities, {"low", "medium", "high", "critical"})
+        self.assertLessEqual({i["file"] for i in report["issues"]}, {f["path"] for f in self.files})
+        prompt = llm.call_args.args[0]
+        for f in self.files:
+            self.assertIn(f["content"], prompt)
+
+    def test_reviewer_to_revision_policy_and_revision(self):
+        report, _ = self.review(self.files, json.dumps({"approved": True, "issues": []}))
+        # The rule-based checks still catch the XSS and the missing delete-btn test id.
+        self.assertFalse(report["approved"])
+
+        test_report = validate_output("test_report", load_json(ROOT / "tests" / "fixtures" / "revision_policy"
+                                                               / "test_report_passing.json"))
+        decision = decide_revision(test_report, report, revision_count=0)
+        self.assertEqual(validate_output("revision_decision", decision), decision)
+        self.assertTrue(decision["retry"])
+        for i in report["issues"]:
+            self.assertIn(i["id"], decision["reason"])
+
+        fixes = self.read_app(TODO_AFTER, paths={"index.html", "app.js"})
+        rev_llm = mock.Mock(return_value=json.dumps({"files": fixes}))
+        result = RevisionAgent(rev_llm).run(self.requirements, self.architecture, self.files, test_report, report)
+        self.assertIn(json.dumps(report, indent=2, ensure_ascii=False), rev_llm.call_args.args[0])
+
+        second, _ = self.review(result["files"], json.dumps({"approved": True, "issues": []}))
+        self.assertEqual(second, {"approved": True, "issues": []})
+        self.assertFalse(decide_revision(test_report, second, revision_count=1)["retry"])
 
 
 @unittest.skip("waiting for core/workspace.py, core/export.py and agents/documentation.py")
