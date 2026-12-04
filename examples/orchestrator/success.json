@@ -1,0 +1,24 @@
+{
+  "source": "Deterministic mock run. No live model or browser.",
+  "status": "success",
+  "revisions": 0,
+  "logs": [
+    "Manager started.",
+    "Manager completed.",
+    "Architect started.",
+    "Architect completed.",
+    "Developer started.",
+    "Developer completed.",
+    "QA started.",
+    "QA completed.",
+    "TestRunner started.",
+    "TestRunner completed.",
+    "Reviewer started.",
+    "Reviewer completed.",
+    "RevisionPolicy started.",
+    "RevisionPolicy completed.",
+    "Documentation started.",
+    "Documentation completed.",
+    "Project finished with status success."
+  ]
+}
