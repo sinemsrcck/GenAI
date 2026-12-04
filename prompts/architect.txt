@@ -35,6 +35,7 @@ RULES
    for every error/validation message, and for every repeated item that is counted.
 8. Only interactive or checked elements get a test id (usually 4 to 12); no ids on layout wrappers.
 9. Set design.storage_key if and only if stack.storage is "localStorage".
+10. If REQUIREMENTS.required_test_ids is given, or the description says to use specific data-testid values, use those values exactly, unchanged, for the matching elements. Only invent new values for elements not covered.
 
 EXAMPLE OUTPUT (for a simple counter app)
 {"stack": {"languages": ["HTML", "CSS", "JavaScript"], "frameworks": [], "storage": null}, "files": [{"path": "index.html", "purpose": "Page with the counter value and buttons."}, {"path": "style.css", "purpose": "Layout and button styles."}, {"path": "app.js", "purpose": "Increment, decrement and reset logic."}], "design": {"data_model": {"count": "number"}, "components": ["Counter display", "Increment, Decrement and Reset buttons"], "notes": "Counter starts at 0 and is not saved."}, "test_ids": {"counter_value": "counter-value", "increment_button": "increment-btn", "decrement_button": "decrement-btn", "reset_button": "reset-btn"}}

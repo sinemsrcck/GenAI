@@ -45,6 +45,9 @@ Ceren: final_result
 | acceptance_criteria | list[AcceptanceCriterion] (≥1) | yes | Ceren | Zehra, İrem |
 | acceptance_criteria[].id | str | yes | Ceren | İrem |
 | acceptance_criteria[].text | str | yes | Ceren | İrem |
+| required_test_ids | list[str], default `[]` | no | Ceren (Manager) | Zehra (Architect) |
+
+Each `required_test_ids` value must match `^[a-z0-9-]+$` and be unique. The Architect must use every value unchanged as a `test_ids` value; otherwise `parse_response` raises `ArchitectAgentError` naming the missing values.
 
 ## architecture: `Architecture`
 
@@ -63,7 +66,20 @@ Each `test_ids` value must be non-empty, unique, and match `^[a-z0-9-]+$`.
 
 | Field | Type | Required | Producer | Consumer |
 |---|---|---|---|---|
-| path | str: relative, no `..`, no absolute/drive path | yes | Sinem | İrem, Zeynep, Ceren |
+| path | str: safe relative path (see Path rules) | yes | Sinem | İrem, Zeynep, Ceren |
+
+### Path rules
+
+`PlannedFile.path` and `GeneratedFile.path` are both checked by `check_safe_path` in `core/schemas.py` (same rules as the Developer agent). A path is rejected if it:
+
+- is empty or contains a NUL character;
+- is absolute (leading `/` or `\`, or a Windows drive/anchor such as `C:\` or `C:`);
+- contains `:` anywhere (NTFS alternate data streams);
+- has a `..` component (split on both `/` and `\`);
+- has a component ending with a space or a dot (`app.js.`, `app .js `);
+- uses a reserved Windows name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`), case-insensitive, checked on the part before the first dot (`con.css`, `LPT1.js`).
+
+Nested relative paths such as `css/style.css` are allowed.
 | content | str | yes | Sinem | İrem, Zeynep, Ceren |
 
 ## test_cases: `TestCases`

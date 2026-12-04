@@ -92,6 +92,47 @@ def test_good_files():
     assert validate_output("files", files) == files
 
 
+_UNSAFE_PATHS = [
+    "CON.js", "con.css", "LPT1.js", "app.js:x", "C:app.js", "app.js.", "app .js ",
+    "a\\..\\b.js", "app\x00.js",
+]
+
+
+@pytest.mark.parametrize("bad", _UNSAFE_PATHS)
+def test_unsafe_generated_file_path(bad):
+    with pytest.raises(SchemaValidationError, match=r"0\.path"):
+        validate_output("files", [{"path": bad, "content": ""}])
+
+
+@pytest.mark.parametrize("bad", _UNSAFE_PATHS)
+def test_unsafe_planned_file_path(bad):
+    data = _load("developer/architecture.json")
+    data["files"][0]["path"] = bad
+    with pytest.raises(SchemaValidationError, match=r"files\.0\.path"):
+        validate_output("architecture", data)
+
+
+def test_nested_path_is_valid():
+    assert validate_output("files", [{"path": "css/style.css", "content": ""}])[0]["path"] == "css/style.css"
+    data = _load("developer/architecture.json")
+    data["files"][0]["path"] = "css/style.css"
+    assert validate_output("architecture", data)["files"][0]["path"] == "css/style.css"
+
+
+def test_required_test_ids_valid():
+    data = _load("developer/requirements.json")
+    data["required_test_ids"] = ["bill-input", "calc-btn"]
+    assert validate_output("requirements", data)["required_test_ids"] == ["bill-input", "calc-btn"]
+
+
+@pytest.mark.parametrize("bad", [["Bill_Input"], ["bill input"], [""], ["calc-btn", "calc-btn"]])
+def test_required_test_ids_invalid(bad):
+    data = _load("developer/requirements.json")
+    data["required_test_ids"] = bad
+    with pytest.raises(SchemaValidationError, match="required_test_ids"):
+        validate_output("requirements", data)
+
+
 def test_extra_unknown_field():
     data = _load("developer/test_report.json")
     data["cases"][0]["duration_ms"] = 12
