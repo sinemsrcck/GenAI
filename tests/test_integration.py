@@ -70,6 +70,57 @@ class TestManagerOrchestratorIntegration(unittest.TestCase):
         self.assertEqual(llm.call_count, 2)
 
 
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "playwright is not installed")
+    def test_real_agents_revise_after_browser_failure(self):
+        from core.orchestrator import run_project
+
+        request = 'Display 0 in an element with data-testid="count".'
+        requirements = {
+            "id": "counter", "description": request, "required_test_ids": ["count"],
+            "acceptance_criteria": [{"id": "AC-1", "text": "The initial count is 0."}],
+        }
+        plan = {
+            "stack": {"languages": ["HTML"], "frameworks": []},
+            "files": [{"path": "index.html", "purpose": "Display the initial count"}],
+            "design": {}, "test_ids": {"count": "count"},
+        }
+        cases = {"cases": [{
+            "id": "TC-1", "criterion_id": "AC-1", "description": "Check initial count",
+            "steps": [{"op": "assert_text", "test_id": "count", "equals": "0"}],
+        }]}
+        initial = {"files": [{"path": "index.html", "content": '<output data-testid="count">1</output>'}]}
+        fixed = {"files": [{"path": "index.html", "content": '<output data-testid="count">0</output>'}]}
+        review = {"approved": True, "issues": []}
+        answers = {
+            "Project Manager": requirements,
+            "Software Architect": plan,
+            "Developer Agent": initial,
+            "QA Engineer": cases,
+            "Code Reviewer": review,
+            "Revision Agent": fixed,
+        }
+        roles = []
+
+        def fake_llm(prompt):
+            role = next(role for role in answers if role in prompt.splitlines()[0])
+            roles.append(role)
+            if role == "Revision Agent":
+                self.assertIn("expected text", prompt)
+            return json.dumps(answers[role])
+
+        result = run_project(request, llm=fake_llm)
+
+        self.assertEqual(validate_output("final_result", result), result)
+        self.assertEqual(result["status"], "success", result["logs"])
+        self.assertEqual(result["revisions"], 1)
+        self.assertEqual(result["files"], fixed["files"])
+        self.assertTrue(result["reports"]["test_report"]["passed"])
+        self.assertEqual(roles, [
+            "Project Manager", "Software Architect", "Developer Agent", "QA Engineer",
+            "Code Reviewer", "Revision Agent", "Code Reviewer",
+        ])
+
+
 class TestDeveloperIntegration(unittest.TestCase):
     """Sinem: agents/developer.py, agents/revision.py.
 
