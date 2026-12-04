@@ -8,10 +8,14 @@ Ownership of modules not tested yet:
 - Ceren: agents/manager.py, core/llm.py, core/orchestrator.py (run_project)
 - Elifnaz: core/workspace.py, core/export.py, agents/documentation.py, app.py, ui/components.py
 
-An end-to-end run_project test (Ceren) will be added once core/orchestrator.py exists.
+End-to-end tests (TestEndToEnd) are Zehra's (integration owner); run_project itself is Ceren's.
+They run the whole pipeline and a real browser, so they are skipped until core/orchestrator.py
+exists and playwright is installed. The real-LLM test also needs DEVCREW_E2E_REAL=1.
 """
 
+import importlib.util
 import json
+import os
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -254,6 +258,85 @@ class TestArchitectIntegration(unittest.TestCase):
         with self.assertRaises(QAAgentError) as ctx:
             QAAgent(mock.Mock(return_value=raw)).run(self.requirements, architecture)
         self.assertIn("unknown test id: 'add-btn'", str(ctx.exception))
+
+
+# --- Zehra: end-to-end (run_project) ---------------------------------------------
+
+TODO_TASK = ROOT / "evaluation" / "acceptance" / "tasks" / "todo.json"
+_HAS_ORCHESTRATOR = importlib.util.find_spec("core.orchestrator") is not None
+_HAS_PLAYWRIGHT = importlib.util.find_spec("playwright") is not None
+
+
+def _read_app_files(folder):
+    return [{"path": p.name, "content": p.read_text(encoding="utf-8")}
+            for p in sorted(folder.iterdir()) if p.is_file() and not p.name.startswith(".")]
+
+
+@unittest.skipUnless(_HAS_ORCHESTRATOR, "core.orchestrator (run_project) does not exist yet")
+@unittest.skipUnless(_HAS_PLAYWRIGHT, "playwright is not installed")
+class TestEndToEnd(unittest.TestCase):
+    """Zehra: request -> run_project -> final_result, with a routed fake LLM or the real one."""
+
+    # (role phrase in the prompt, canned response). First match wins, so the specific
+    # "You are the ..." phrases come before the broader ones: other prompts mention
+    # "Developer" or "QA" too.
+    ROUTES = [
+        ("You are the Software Architect", lambda: (DEV_FIXTURES / "architecture.json").read_text(encoding="utf-8")),
+        ("You are the Developer Agent", lambda: json.dumps({"files": _read_app_files(TODO_AFTER)})),
+        ("You are the QA Engineer", lambda: (QA_FIXTURES / "test_cases.json").read_text(encoding="utf-8")),
+        ("You are the Code Reviewer", lambda: json.dumps({"approved": True, "issues": []})),
+        ("Project Manager", lambda: (DEV_FIXTURES / "requirements.json").read_text(encoding="utf-8")),
+        ("Manager", lambda: (DEV_FIXTURES / "requirements.json").read_text(encoding="utf-8")),
+        ("Documentation", lambda: "# To-Do App\n\nOpen index.html."),
+    ]
+
+    def setUp(self):
+        self.task = load_json(TODO_TASK)
+        self.request = self.task["request"]
+
+    def run_pipeline(self, llm):
+        """The only place that calls run_project; change here if Ceren's signature differs."""
+        from core.orchestrator import run_project
+        return run_project(self.request, llm=llm)
+
+    def fake_llm(self, prompt):
+        for phrase, response in self.ROUTES:
+            if phrase in prompt:
+                return response()
+        self.fail(f"No ROUTES entry matches this prompt; add its role phrase:\n{prompt[:200]}")
+
+    def test_e2e_mock_llm(self):
+        final = self.run_pipeline(self.fake_llm)
+
+        self.assertEqual(validate_output("final_result", final), final)
+        self.assertEqual(final["status"], "success", final.get("logs"))
+        self.assertEqual(final["revisions"], 0)
+        all_content = "\n".join(f["content"] for f in final["files"])
+        architecture = load_json(DEV_FIXTURES / "architecture.json")
+        for name, test_id in architecture["test_ids"].items():
+            with self.subTest(test_id=name):
+                self.assertIn(test_id, all_content)
+
+    @unittest.skipUnless(os.environ.get("DEVCREW_E2E_REAL") == "1", "set DEVCREW_E2E_REAL=1 to call the real LLM")
+    def test_e2e_real_llm(self):
+        if importlib.util.find_spec("core.llm") is None:
+            self.skipTest("core.llm does not exist yet")
+        import core.llm
+        llm = next((getattr(core.llm, n) for n in ("default_llm", "get_default_llm", "default_client", "llm")
+                    if callable(getattr(core.llm, n, None))), None)
+        if llm is None:
+            self.skipTest("core.llm has no default client (tried default_llm, get_default_llm, default_client, llm)")
+        if llm.__name__.startswith("get_"):
+            llm = llm()
+
+        final = self.run_pipeline(llm)
+        self.assertEqual(validate_output("final_result", final), final)
+
+        from testing.runner import TestRunner
+        report = TestRunner().run(final["files"], self.task["cases"])
+        passed = sum(c["status"] == "passed" for c in report["cases"])
+        print(f"\n[e2e real] status={final['status']} acceptance={passed}/{len(report['cases'])} "
+              f"revisions={final['revisions']}")
 
 
 if __name__ == "__main__":
