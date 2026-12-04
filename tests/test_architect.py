@@ -89,6 +89,27 @@ class TestSchemaAndRules(ArchitectAgentTestBase):
         self.assert_rejected(self.with_files(files), "Too many files")
 
 
+class TestRequiredTestIds(ArchitectAgentTestBase):
+    def setUp(self):
+        super().setUp()
+        self.requirements = dict(self.requirements, required_test_ids=["bill-input", "calc-btn"])
+
+    def arch_with(self, test_ids):
+        return json.dumps(dict(self.architecture, test_ids=test_ids))
+
+    def test_present_passes(self):
+        result = parse_response(self.arch_with({"bill_input": "bill-input", "calc_button": "calc-btn"}),
+                                self.requirements)
+        self.assertEqual(result["test_ids"]["calc_button"], "calc-btn")
+
+    def test_missing_rejected(self):
+        self.assert_rejected(self.arch_with({"bill_input": "bill-input"}), "calc-btn")
+
+    def test_renamed_rejected(self):
+        self.assert_rejected(
+            self.arch_with({"bill_input": "bill-input", "calc_button": "calculate-btn"}), "calc-btn")
+
+
 class TestLLMFailure(ArchitectAgentTestBase):
     def test_llm_exception_wrapped(self):
         llm = mock.Mock(side_effect=TimeoutError("request timed out"))
@@ -115,6 +136,10 @@ class TestPrompt(ArchitectAgentTestBase):
     def test_contains_test_id_rules(self):
         self.assertIn("share ONE data-testid", self.prompt)
         self.assertIn("appears N times", self.prompt)
+
+    def test_contains_required_test_ids_rule(self):
+        self.assertIn("10. If REQUIREMENTS.required_test_ids is given", self.prompt)
+        self.assertIn("use those values exactly, unchanged", self.prompt)
 
     def test_no_placeholders_left(self):
         self.assertNotRegex(self.prompt, r"\{\{[A-Z_]+\}\}")

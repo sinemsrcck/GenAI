@@ -27,6 +27,37 @@ LLMCallable = Callable[[str], str]
 """Signature every agent uses for the LLM: prompt in, raw text out."""
 
 _TEST_ID_RE = re.compile(r"^[a-z0-9-]+$")
+_WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
+
+
+def check_safe_path(path: str) -> str:
+    """Reject paths that are unsafe on Windows or POSIX; return the path unchanged.
+
+    Same rules as _check_safe_path in agents/developer.py. Raises ValueError.
+    """
+    if not path:
+        raise ValueError("path is empty")
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError(f"path is not valid UTF-8 text: {path!r}") from None
+    if "\x00" in path:
+        raise ValueError(f"path contains a NUL character: {path!r}")
+    if PurePosixPath(path).is_absolute() or PureWindowsPath(path).anchor:
+        raise ValueError(f"path {path!r} must be relative")
+    if ":" in path:
+        raise ValueError(f"path contains ':' (NTFS alternate data stream): {path!r}")
+    parts = re.split(r"[\\/]", path)
+    if ".." in parts:
+        raise ValueError(f"path {path!r} must not contain '..'")
+    for part in parts:
+        if part in ("", "."):
+            continue
+        if part[-1] in " .":
+            raise ValueError(f"path has a component ending with a space or dot: {path!r}")
+        if part.split(".")[0].rstrip(" ").upper() in _WINDOWS_RESERVED_NAMES:
+            raise ValueError(f"path uses a reserved Windows device name: {path!r}")
+    return path
 
 
 class _Strict(BaseModel):
@@ -44,6 +75,19 @@ class Requirements(_Strict):
     id: str
     description: str
     acceptance_criteria: list[AcceptanceCriterion] = Field(min_length=1)
+    required_test_ids: list[str] = []
+
+    @field_validator("required_test_ids")
+    @classmethod
+    def _check_required_test_ids(cls, v: list[str]) -> list[str]:
+        seen: set[str] = set()
+        for tid in v:
+            if not _TEST_ID_RE.match(tid):
+                raise ValueError(f"required_test_ids value {tid!r} must match ^[a-z0-9-]+$")
+            if tid in seen:
+                raise ValueError(f"required_test_ids value {tid!r} is listed twice")
+            seen.add(tid)
+        return v
 
 
 # --- Architecture (Zehra) -------------------------------------------------
@@ -57,6 +101,11 @@ class Stack(_Strict):
 class PlannedFile(_Strict):
     path: str
     purpose: str
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, v: str) -> str:
+        return check_safe_path(v)
 
 
 class Architecture(_Strict):
@@ -89,14 +138,7 @@ class GeneratedFile(_Strict):
     @field_validator("path")
     @classmethod
     def _check_path(cls, v: str) -> str:
-        if not v or not v.strip():
-            raise ValueError("path is empty")
-        if v.startswith(("/", "\\")) or PureWindowsPath(v).is_absolute() or PureWindowsPath(v).drive:
-            raise ValueError(f"path {v!r} must be relative")
-        parts = PurePosixPath(v.replace("\\", "/")).parts
-        if ".." in parts:
-            raise ValueError(f"path {v!r} must not contain '..'")
-        return v
+        return check_safe_path(v)
 
 
 # --- QA (İrem) --------------------------------------------------------------

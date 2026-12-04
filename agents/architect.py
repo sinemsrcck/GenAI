@@ -91,6 +91,10 @@ def parse_response(raw: str, requirements: dict) -> dict:
         raise ArchitectAgentError("Architecture must include 'index.html'.")
     if not architecture["test_ids"]:
         raise ArchitectAgentError("architecture.test_ids must not be empty.")
+    planned_ids = set(architecture["test_ids"].values())
+    missing = [tid for tid in requirements.get("required_test_ids", []) if tid not in planned_ids]
+    if missing:
+        raise ArchitectAgentError(f"architecture.test_ids is missing required test ids: {missing}")
     return architecture
 
 
