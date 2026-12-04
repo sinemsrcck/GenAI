@@ -5,7 +5,7 @@ Each owner adds their own class here and tests how their module fits with the ot
 All LLMs are mocked: no network and no browser.
 
 Ownership of modules not tested yet:
-- Ceren: agents/manager.py, core/llm.py, core/orchestrator.py (run_project)
+- Ceren: core/orchestrator.py (run_project)
 - Elifnaz: core/workspace.py, core/export.py, agents/documentation.py, app.py, ui/components.py
 
 End-to-end tests (TestEndToEnd) are Zehra's (integration owner); run_project itself is Ceren's.
@@ -22,6 +22,7 @@ from unittest import mock
 
 from agents.architect import ArchitectAgent
 from agents.developer import DeveloperAgent
+from agents.manager import ManagerAgent
 from agents.qa import QAAgent, QAAgentError
 from agents.revision import RevisionAgent
 from agents.reviewer import ReviewerAgent
@@ -39,11 +40,34 @@ def load_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-# --- Placeholders for the other module owners --------------------------------
-
-@unittest.skip("waiting for agents/manager.py, core/llm.py and core/orchestrator.py")
 class TestManagerOrchestratorIntegration(unittest.TestCase):
-    """Ceren: agents/manager.py, core/llm.py, core/orchestrator.py (run_project)."""
+    """Ceren: shared requirements passed from Manager to Architect."""
+
+    def test_manager_requirements_feed_architect(self):
+        request = 'Build a counter with data-testid="increment-btn" on the Increment button.'
+        expected = {
+            "id": "counter",
+            "description": "A browser counter with an Increment button.",
+            "acceptance_criteria": [{"id": "AC-1", "text": "Clicking Increment at 0 displays 1."}],
+            "required_test_ids": ["increment-btn"],
+        }
+        plan = {
+            "stack": {"languages": ["HTML", "CSS", "JavaScript"], "frameworks": []},
+            "files": [{"path": "index.html", "purpose": "Counter page"}],
+            "design": {},
+            "test_ids": {"increment_button": "increment-btn", "count": "counter-value"},
+        }
+        llm = mock.Mock(side_effect=[json.dumps(expected), json.dumps(plan)])
+
+        requirements = ManagerAgent(llm).run(request)
+        architecture = ArchitectAgent(llm).run(requirements)
+
+        self.assertEqual(validate_output("requirements", requirements), expected)
+        self.assertEqual(validate_output("architecture", architecture), plan)
+        self.assertIn(json.dumps(request), llm.call_args_list[0].args[0])
+        self.assertIn(json.dumps(requirements, indent=2), llm.call_args_list[1].args[0])
+        self.assertIn("increment-btn", architecture["test_ids"].values())
+        self.assertEqual(llm.call_count, 2)
 
 
 class TestDeveloperIntegration(unittest.TestCase):

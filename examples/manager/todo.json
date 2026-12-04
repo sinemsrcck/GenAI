@@ -1,0 +1,39 @@
+{
+  "id": "todo",
+  "description": "A browser To-Do List that adds, completes, and deletes tasks and preserves their state across reloads. Required selectors: task input uses todo-input, add button uses add-btn, task list uses todo-list, task item uses todo-item, task text uses todo-text, task checkbox uses todo-checkbox, delete button uses delete-btn.",
+  "acceptance_criteria": [
+    {
+      "id": "A-1",
+      "text": "Enter Buy milk in todo-input and click add-btn. The list shows a task with the text Buy milk."
+    },
+    {
+      "id": "A-2",
+      "text": "Enter Call Alex in todo-input and press Enter. The list shows a task with the text Call Alex."
+    },
+    {
+      "id": "A-3",
+      "text": "With an empty list, submit an empty value and then spaces only. The list stays empty."
+    },
+    {
+      "id": "A-4",
+      "text": "Add a task and check its todo-checkbox. The checkbox is checked and the task text is struck through."
+    },
+    {
+      "id": "A-5",
+      "text": "Add First and Second, then click the delete-btn for First. Second remains and First is absent."
+    },
+    {
+      "id": "A-6",
+      "text": "Add two tasks, check one, and reload. Both task texts and their respective checkbox states are restored."
+    }
+  ],
+  "required_test_ids": [
+    "todo-input",
+    "add-btn",
+    "todo-list",
+    "todo-item",
+    "todo-text",
+    "todo-checkbox",
+    "delete-btn"
+  ]
+}

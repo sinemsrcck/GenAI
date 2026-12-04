@@ -1,0 +1,32 @@
+{
+  "id": "word-counter",
+  "description": "A browser text area that displays live word and character counts and offers a Clear button. Required selectors: text area uses text-input, word count uses word-count, character count uses char-count, clear button uses clear-btn.",
+  "acceptance_criteria": [
+    {
+      "id": "C-1",
+      "text": "Open the app with an empty text area. word-count and char-count both display 0."
+    },
+    {
+      "id": "C-2",
+      "text": "Enter two words separated by one space, using the text red blue. Without pressing a button, the counts display 2 words and 8 characters as plain numbers."
+    },
+    {
+      "id": "C-3",
+      "text": "Enter red, a tab, and blue, followed by a newline. The counts display 2 and 9 as plain numbers."
+    },
+    {
+      "id": "C-4",
+      "text": "Enter the single letter é. The word and character counts both display 1."
+    },
+    {
+      "id": "C-5",
+      "text": "Enter red blue and click clear-btn. The text area is empty and both counts display 0."
+    }
+  ],
+  "required_test_ids": [
+    "text-input",
+    "word-count",
+    "char-count",
+    "clear-btn"
+  ]
+}
