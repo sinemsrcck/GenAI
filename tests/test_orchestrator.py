@@ -1,0 +1,245 @@
+import json
+from unittest.mock import Mock
+
+import pytest
+
+from core import orchestrator
+from core.schemas import validate_output
+
+REQUEST = "Build a counter."
+REQUIREMENTS = {
+    "id": "counter",
+    "description": REQUEST,
+    "acceptance_criteria": [{"id": "AC-1", "text": "The count starts at 0."}],
+}
+ARCHITECTURE = {
+    "stack": {"languages": ["HTML"], "frameworks": []},
+    "files": [{"path": "index.html", "purpose": "Counter"}],
+    "design": {},
+    "test_ids": {"count": "count"},
+}
+CASES = [{
+    "id": "TC-1", "criterion_id": "AC-1", "description": "Check the initial count.",
+    "steps": [{"op": "assert_text", "test_id": "count", "equals": "0"}],
+}]
+
+
+def app(version):
+    return [{"path": "index.html", "content": f"<output>{version}</output>"}]
+
+
+def make_test_report(passed, message="Expected 0."):
+    return {
+        "passed": passed,
+        "cases": [{
+            "id": "TC-1", "criterion_id": "AC-1", "description": "Check the initial count.",
+            "status": "passed" if passed else "failed", "message": "" if passed else message,
+        }],
+        "errors": [] if passed else [{"case_id": "TC-1", "message": message}],
+    }
+
+
+
+def mock_pipeline(monkeypatch, *, qa=(True,), approved=(True,)):
+    calls = Mock()
+    for agent, output in {
+        "ManagerAgent": REQUIREMENTS,
+        "ArchitectAgent": ARCHITECTURE,
+        "DeveloperAgent": app(0),
+        "QAAgent": CASES,
+    }.items():
+        mock = getattr(calls, agent)
+        mock.return_value = output
+        monkeypatch.setattr(orchestrator, agent, Mock(return_value=Mock(run=mock)))
+
+    for name, outputs in {
+        "TestRunner": [make_test_report(value) for value in qa],
+        "ReviewerAgent": [{"approved": value, "issues": []} for value in approved],
+        "RevisionAgent": [{"files": app(1)}, {"files": app(2)}],
+    }.items():
+        mock = getattr(calls, name)
+        mock.side_effect = outputs
+        monkeypatch.setattr(orchestrator, name, Mock(return_value=Mock(run=mock)))
+
+    calls.documentation.return_value = "Mock documentation."
+    return calls
+
+
+@pytest.mark.parametrize(
+    "qa,approved,expected_status,revisions",
+    [
+        ((True,), (True,), "success", 0),
+        ((False, True), (True, True), "success", 1),
+        ((True, True), (False, True), "success", 1),
+        ((False, False, False), (False, False, False), "stopped", 2),
+    ],
+)
+def test_pipeline(monkeypatch, qa, approved, expected_status, revisions):
+    calls = mock_pipeline(monkeypatch, qa=qa, approved=approved)
+    events = []
+    llm = Mock()
+    result = orchestrator.run_project(
+        REQUEST, llm=llm, on_event=events.append, documentation=calls.documentation
+    )
+
+    assert validate_output("final_result", result) == result
+    assert result["status"] == expected_status
+    assert result["revisions"] == revisions
+    assert result["files"] == app(revisions)
+    assert result["reports"]["test_report"] == make_test_report(qa[-1])
+    assert result["reports"]["review_report"]["approved"] is approved[-1]
+    assert result["reports"]["revision_decision"]["retry"] is False
+
+    expected_calls = ["ManagerAgent", "ArchitectAgent", "DeveloperAgent", "QAAgent"]
+    expected_stages = ["Manager", "Architect", "Developer", "QA"]
+    for version in range(revisions + 1):
+        expected_calls.extend(["TestRunner", "ReviewerAgent"])
+        expected_stages.extend(["TestRunner", "Reviewer", "RevisionPolicy"])
+        assert calls.TestRunner.call_args_list[version].args == (app(version), CASES)
+        assert calls.ReviewerAgent.call_args_list[version].args[-1] == app(version)
+        if version < revisions:
+            expected_calls.append("RevisionAgent")
+            expected_stages.append("Revision")
+            assert calls.RevisionAgent.call_args_list[version].args == (
+                REQUIREMENTS, ARCHITECTURE, app(version), make_test_report(qa[version]),
+                {"approved": approved[version], "issues": []},
+            )
+
+    if expected_status == "success":
+        expected_calls.append("documentation")
+        expected_stages.append("Documentation")
+        calls.documentation.assert_called_once_with(REQUIREMENTS, ARCHITECTURE, app(revisions))
+        assert result["reports"]["documentation"] == "Mock documentation."
+    else:
+        assert revisions == 2
+        calls.documentation.assert_not_called()
+        assert "Revision limit reached." in result["logs"]
+
+    assert [item[0] for item in calls.mock_calls] == expected_calls
+    assert [(item["stage"], item["event"]) for item in events if item["event"] in {"started", "completed"}] == [
+        (name, event) for name in expected_stages for event in ("started", "completed")
+    ]
+    assert [item["revisions"] for item in events if item["stage"] == "Revision"] == [
+        count for index in range(revisions) for count in (index, index + 1)
+    ]
+    assert events[-1]["event"] == "finished"
+    assert events[-1]["status"] == expected_status
+    llm.assert_not_called()
+
+
+@pytest.mark.parametrize("agent", ["RevisionAgent", "TestRunner"])
+def test_stage_exception_never_leaks_details_or_retries(monkeypatch, agent):
+    calls = mock_pipeline(monkeypatch, qa=(False,))
+    getattr(calls, agent).side_effect = RuntimeError("provider secret")
+    events = []
+
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    assert result["status"] == "failed"
+    assert result["files"] == app(0)
+    assert result["revisions"] == 0
+    assert "provider secret" not in json.dumps([result["logs"], events])
+    if agent == "TestRunner":
+        calls.RevisionAgent.assert_not_called()
+        calls.ReviewerAgent.assert_not_called()
+    else:
+        calls.RevisionAgent.assert_called_once()
+
+
+def test_llm_error_from_real_manager_is_safe(monkeypatch):
+    runner = Mock()
+    monkeypatch.setattr(orchestrator, "TestRunner", runner)
+    llm = Mock(side_effect=RuntimeError("provider secret"))
+
+    result = orchestrator.run_project(REQUEST, llm=llm)
+
+    assert result["status"] == "failed"
+    assert result["files"] == []
+    assert result["revisions"] == 0
+    assert "Manager failed." in result["logs"]
+    assert "provider secret" not in json.dumps(result)
+    llm.assert_called_once()
+    runner.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "message,status",
+    [("browser error: private browser detail", "failed"),
+     ("Skipped: total test suite time budget exceeded.", "stopped")],
+)
+def test_runner_reports_infrastructure_and_budget_without_revision(monkeypatch, message, status):
+    calls = mock_pipeline(monkeypatch)
+    calls.TestRunner.side_effect = None
+    calls.TestRunner.return_value = make_test_report(False, message)
+
+    result = orchestrator.run_project(REQUEST)
+
+    assert result["status"] == status
+    calls.RevisionAgent.assert_not_called()
+    calls.ReviewerAgent.assert_not_called()
+
+
+def test_time_budget_checks_between_stages(monkeypatch):
+    calls = mock_pipeline(monkeypatch)
+    clock = Mock(side_effect=[10, 10, 11, 13])
+    monkeypatch.setattr(orchestrator.time, "monotonic", clock)
+
+    result = orchestrator.run_project(REQUEST, timeout_seconds=2)
+
+    assert result["status"] == "stopped"
+    assert result["revisions"] == 0
+    calls.ManagerAgent.assert_called_once()
+    calls.ArchitectAgent.assert_called_once()
+    calls.DeveloperAgent.assert_not_called()
+    assert "Project time budget reached." in result["logs"]
+
+
+def test_invalid_revision_output_preserves_completed_files(monkeypatch):
+    calls = mock_pipeline(monkeypatch, qa=(False,))
+    calls.RevisionAgent.side_effect = [{"files": [{"path": "index.html"}]}]
+
+    result = orchestrator.run_project(REQUEST)
+
+    assert result["status"] == "failed"
+    assert result["files"] == app(0)
+    assert result["revisions"] == 0
+    assert "Revision failed output validation." in result["logs"]
+
+
+def test_missing_documentation_keeps_core_success(monkeypatch):
+    mock_pipeline(monkeypatch)
+    events = []
+
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    assert result["status"] == "success"
+    assert "documentation" not in result["reports"]
+    assert events[-2]["stage"] == "Documentation"
+    assert events[-2]["event"] == "skipped"
+
+
+def test_callback_error_does_not_break_pipeline(monkeypatch):
+    mock_pipeline(monkeypatch)
+    callback = Mock(side_effect=RuntimeError("private data"))
+
+    result = orchestrator.run_project(REQUEST, on_event=callback)
+
+    assert result["status"] == "success"
+    assert "Status callback failed. Further events were disabled." in result["logs"]
+    assert "private data" not in json.dumps(result)
+    callback.assert_called_once()
+
+
+def test_documentation_cannot_mutate_evaluated_files(monkeypatch):
+    mock_pipeline(monkeypatch)
+
+    def document(requirements, architecture, files):
+        files[0]["path"] = "../changed.html"
+        files[0]["content"] = "Changed after evaluation."
+        return "Mock documentation."
+
+    result = orchestrator.run_project(REQUEST, documentation=document)
+
+    assert result["status"] == "success"
+    assert result["files"] == app(0)
+    assert result["reports"]["documentation"] == "Mock documentation."
