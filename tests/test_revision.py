@@ -342,6 +342,11 @@ class TestPrompt(RevisionAgentTestBase):
     def test_no_placeholders_left(self):
         self.assertNotIn("{{", self.prompt)
 
+    def test_design_preservation_rule_in_prompt(self):
+        self.assertIn("Keep the existing visual design", self.prompt)
+        self.assertIn("Do not change the design unless TEST REPORT or REVIEW REPORT reports", self.prompt)
+        self.assertIn("When you fix a functional bug, keep the color palette, the card layout", self.prompt)
+
     def test_prompt_sent_to_llm(self):
         llm = mock.Mock(return_value=response([]))
         RevisionAgent(llm).run(

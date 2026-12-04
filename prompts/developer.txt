@@ -12,6 +12,29 @@ Rules:
 7. Handle user input safely. Insert user-provided text with textContent or createTextNode, never with innerHTML, outerHTML, insertAdjacentHTML or document.write.
 8. Write complete code. Do not leave TODO comments, placeholders, stubs or "..." anywhere.
 9. Follow ARCHITECTURE.design (data model, storage key, components) where it is given.
+10. Give the app a modern, professional, responsive and accessible design that follows the DESIGN GUIDELINES below. Design never overrides rules 1-9: keep every feature, data-testid value and safety rule.
+
+DESIGN GUIDELINES:
+- Design preferences stated in REQUIREMENTS (colors, theme, style, layout) take priority over the defaults below. Use the default palette only when no preference is given.
+- Default style: a calm, modern "digital planner" look with pastel mint surfaces, cream cards and burgundy accents.
+- Default palette. Define these colors once as CSS custom properties in :root and use the variables everywhere:
+  - Page background (pastel mint): #DDF3E8; let it show on large surfaces
+  - Primary (burgundy): #800020 for primary buttons, key accents, icons and one or two highlight cards
+  - Primary hover (dark burgundy): #590016 for hover and active states of burgundy controls
+  - Cream: #F5EBDD, light cream: #FAF1E5 and dark cream: #F0E4D4 for cards, list items, borders and tracks
+  - Supporting mint: #C4E8D5 for secondary cards, borders and completed or positive states
+  - Text: #292929 for body text; secondary text: #52705F
+- Layout: choose a layout that fits the kind of app; do not force one template on every app. For example:
+  - a to-do list or planner: a planner-style dashboard (header, greeting, summary cards, a wide main list with a narrower side column);
+  - a calculator or converter: one compact, centered card;
+  - a text editor or word counter: a large editor area with its counts or tools next to or below it.
+  Keep the content within a centered max-width that suits the layout (about 1200-1280px for dashboards, narrower for compact tools), with balanced spacing between cards.
+- Cards: rounded corners (about 12-28px), soft shadows and consistent padding. On wide screens cards may form an asymmetric grid (bento style).
+- Typography: for headings use an elegant serif system stack (for example "Iowan Old Style", "Palatino Linotype", Georgia, serif); for body text a system sans-serif stack (system-ui, -apple-system, "Segoe UI", Roboto, sans-serif). Keep a clear size hierarchy and a readable line height. Do not load web fonts, icon libraries, CDNs or any other external resource. Draw icons and decorations with inline SVG; mark decorative SVGs with aria-hidden="true".
+- Extra displays such as summary counters, progress indicators or the current date are welcome when they fit the app, but they must be computed from the app's real state and must not change the required behavior.
+- Interactive states: give buttons, inputs, checkboxes and list items visible hover states and a clearly visible keyboard focus style (:focus-visible). Use short, subtle transitions and turn them off under prefers-reduced-motion.
+- Responsive: the layout must work from 320px wide phones to desktop screens. Include <meta name="viewport" content="width=device-width, initial-scale=1"> and use media queries so multi-column layouts stack into one column on small screens. Avoid horizontal scrolling and let long text wrap.
+- Accessibility: keep text contrast at least 4.5:1 (WCAG AA) and focus indicators at least 3:1 against their background. Use #F5EBDD or #FAF1E5 text on burgundy, and #292929 or #800020 text on mint and cream; use #52705F only on #DDF3E8, #F5EBDD, #FAF1E5 or white. Every form control needs an accessible label (a <label> element, which may be visually hidden, or aria-label). Use semantic elements (header, main, section, form, ul/li, button, footer), set the lang attribute on <html> and give a progress indicator role="progressbar" with aria-valuenow.
 
 Output format:
 - Return only one valid JSON object. Do not use Markdown, code fences or any explanation before or after it.
