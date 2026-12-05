@@ -42,7 +42,7 @@ ENTRY_FILE = "index.html"
 _WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 
 
-class TestRunnerError(Exception):
+class RunnerError(Exception):
     """Raised for setup failures (bad files, server/browser launch problems).
 
     Not raised for a test case failing: that is reported as a "failed" entry in the
@@ -53,48 +53,48 @@ class TestRunnerError(Exception):
 def _check_safe_path(path: str, field: str) -> None:
     """Reject paths that are unsafe on Windows or POSIX. `field` names the path in error messages."""
     if "\x00" in path:
-        raise TestRunnerError(f"{field} contains a NUL character: {path!r}")
+        raise RunnerError(f"{field} contains a NUL character: {path!r}")
     if PurePosixPath(path).is_absolute() or PureWindowsPath(path).anchor:
-        raise TestRunnerError(f"{field} is an absolute path: {path!r}")
+        raise RunnerError(f"{field} is an absolute path: {path!r}")
     if ":" in path:
-        raise TestRunnerError(f"{field} contains ':' (NTFS alternate data stream): {path!r}")
+        raise RunnerError(f"{field} contains ':' (NTFS alternate data stream): {path!r}")
     parts = re.split(r"[\\/]", path)
     if ".." in parts:
-        raise TestRunnerError(f"{field} contains path traversal ('..'): {path!r}")
+        raise RunnerError(f"{field} contains path traversal ('..'): {path!r}")
     for part in parts:
         if part in ("", "."):
             continue
         if part[-1] in " .":
-            raise TestRunnerError(f"{field} has a path component ending with a space or dot: {path!r}")
+            raise RunnerError(f"{field} has a path component ending with a space or dot: {path!r}")
         if part.split(".")[0].rstrip(" ").upper() in _WINDOWS_RESERVED_NAMES:
-            raise TestRunnerError(f"{field} uses a reserved Windows device name: {path!r}")
+            raise RunnerError(f"{field} uses a reserved Windows device name: {path!r}")
 
 
 def _write_files(files: list, directory: Path) -> None:
     if not isinstance(files, list) or not files:
-        raise TestRunnerError("files must be a non-empty list.")
+        raise RunnerError("files must be a non-empty list.")
     paths = set()
     for i, entry in enumerate(files):
         if not isinstance(entry, dict):
-            raise TestRunnerError(f"files[{i}] must be an object with 'path' and 'content'.")
+            raise RunnerError(f"files[{i}] must be an object with 'path' and 'content'.")
         path, content = entry.get("path"), entry.get("content")
         if not isinstance(path, str) or not path.strip():
-            raise TestRunnerError(f"files[{i}].path must be a non-empty string.")
+            raise RunnerError(f"files[{i}].path must be a non-empty string.")
         if not isinstance(content, str):
-            raise TestRunnerError(f"files[{i}].content must be a string.")
+            raise RunnerError(f"files[{i}].content must be a string.")
         _check_safe_path(path, f"files[{i}].path")
         if path in paths:
-            raise TestRunnerError(f"Duplicate path in files: {path!r}")
+            raise RunnerError(f"Duplicate path in files: {path!r}")
         paths.add(path)
 
         target = (directory / path).resolve()
         if directory.resolve() not in target.parents:
-            raise TestRunnerError(f"files[{i}].path escapes the serving directory: {path!r}")
+            raise RunnerError(f"files[{i}].path escapes the serving directory: {path!r}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
     if ENTRY_FILE not in paths:
-        raise TestRunnerError(f"files must include a {ENTRY_FILE!r} entry point.")
+        raise RunnerError(f"files must include a {ENTRY_FILE!r} entry point.")
 
 
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -137,7 +137,16 @@ def _run_step(page, step: dict, timeout_ms: int) -> None:
         page.reload(timeout=timeout_ms)
         return
 
-    locator = page.locator(_selector(step["test_id"])).first
+    base_locator = page.locator(_selector(step["test_id"]))
+    if op == "assert_count":
+        # Must count every match, not just the first: .first below would always
+        # report 0 or 1 regardless of how many elements actually matched.
+        actual = _wait_for_count(base_locator, step["equals"], timeout_ms)
+        if actual != step["equals"]:
+            raise AssertionError(f"expected {step['equals']} matching element(s), got {actual}")
+        return
+
+    locator = base_locator.first
     if op == "click":
         locator.click(timeout=timeout_ms)
     elif op == "fill":
@@ -156,20 +165,16 @@ def _run_step(page, step: dict, timeout_ms: int) -> None:
         actual = locator.is_checked(timeout=timeout_ms)
         if actual != step["checked"]:
             raise AssertionError(f"expected checked={step['checked']!r}, got {actual!r}")
-    elif op == "assert_count":
-        actual = _wait_for_count(locator, step["equals"], timeout_ms)
-        if actual != step["equals"]:
-            raise AssertionError(f"expected {step['equals']} matching element(s), got {actual}")
     elif op == "assert_text":
         locator.wait_for(state="visible", timeout=timeout_ms)
         actual = (locator.text_content(timeout=timeout_ms) or "").strip()
         if actual != step["equals"]:
             raise AssertionError(f"expected text {step['equals']!r}, got {actual!r}")
     else:
-        raise TestRunnerError(f"Unsupported op: {op!r}")
+        raise RunnerError(f"Unsupported op: {op!r}")
 
 
-class TestRunner:
+class PlaywrightRunner:
     def __init__(
         self,
         *,
@@ -184,12 +189,12 @@ class TestRunner:
     def run(self, files: list, cases: list) -> dict:
         """Run every case against the given files in a real headless browser.
 
-        Returns a test_report ``{"passed", "cases", "errors"}``. Raises TestRunnerError
+        Returns a test_report ``{"passed", "cases", "errors"}``. Raises RunnerError
         for setup problems (bad input, failure to launch); a case that fails during
         execution is reported with status "failed", not raised.
         """
         if not isinstance(cases, list) or not cases:
-            raise TestRunnerError("cases must be a non-empty list.")
+            raise RunnerError("cases must be a non-empty list.")
 
         with tempfile.TemporaryDirectory(prefix="devcrew_qa_") as tmp:
             directory = Path(tmp)

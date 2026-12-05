@@ -1,9 +1,9 @@
-"""Integration test for İrem's own module: QAAgent -> TestRunner -> RevisionPolicy.
+"""Integration test for İrem's own module: QAAgent -> PlaywrightRunner -> RevisionPolicy.
 
-REAL BROWSER for the TestRunner step (see tests/test_runner.py); QAAgent uses a mock
-LLM, the same approach Sinem's tests/test_developer_revision_flow.py uses for
+REAL BROWSER for the PlaywrightRunner step (see tests/test_runner.py); QAAgent uses a
+mock LLM, the same approach Sinem's tests/test_developer_revision_flow.py uses for
 DeveloperAgent/RevisionAgent. This shows the three QA-owned pieces fit together:
-QAAgent's cases are exactly what TestRunner can execute, and TestRunner's test_report
+QAAgent's cases are exactly what PlaywrightRunner can execute, and its test_report
 is exactly what RevisionPolicy expects.
 """
 
@@ -14,14 +14,32 @@ from unittest import mock
 
 from agents.qa import QAAgent
 from core.revision_policy import RevisionPolicy
-from testing.runner import TestRunner
-from tests.test_runner import BUGGY_FILES, FIXED_FILES
+from testing.runner import PlaywrightRunner
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
 
 def load_fixture(*parts):
     return json.loads((FIXTURES.joinpath(*parts)).read_text(encoding="utf-8"))
+
+
+def load_app_files(*parts):
+    """Read every file directly under tests/fixtures/<parts> into a files list.
+
+    Duplicated from tests/test_runner.py on purpose: importing that test module by its
+    dotted path (``tests.test_runner``) is fragile, since whether "tests" resolves as a
+    package depends on how pytest/python was invoked. Loading the same on-disk fixtures
+    directly avoids that entirely.
+    """
+    directory = FIXTURES.joinpath(*parts)
+    return [
+        {"path": path.name, "content": path.read_text(encoding="utf-8")}
+        for path in sorted(directory.iterdir())
+    ]
+
+
+BUGGY_FILES = load_app_files("runner", "buggy")
+FIXED_FILES = load_app_files("runner", "fixed")
 
 
 class TestQARevisionFlow(unittest.TestCase):
@@ -35,7 +53,7 @@ class TestQARevisionFlow(unittest.TestCase):
         qa_llm = mock.Mock(return_value=json.dumps(self.raw_cases))
         self.cases = QAAgent(qa_llm).run(self.requirements, self.architecture)
         self.qa_llm = qa_llm
-        self.runner = TestRunner(action_timeout_ms=1000)
+        self.runner = PlaywrightRunner(action_timeout_ms=1000)
         self.policy = RevisionPolicy(max_revisions=2, clock=lambda: 0.0)
 
     def test_qa_prompt_uses_real_test_ids(self):
