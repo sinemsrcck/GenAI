@@ -150,6 +150,11 @@ OPS_PAGE_HTML = """<!DOCTYPE html>
 <input type="checkbox" data-testid="agree-checkbox">
 <div data-testid="hidden-box" style="display:none">secret</div>
 <div data-testid="visible-box">shown</div>
+<ul>
+  <li data-testid="item">a</li>
+  <li data-testid="item">b</li>
+  <li data-testid="item">c</li>
+</ul>
 </body></html>
 """
 
@@ -210,6 +215,19 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertEqual(report["cases"][0]["status"], "failed")
         self.assertIn("timed out", report["cases"][0]["message"])
+
+    def test_assert_count_counts_every_match_not_just_the_first(self):
+        # Regression: assert_count used to run on a .first-narrowed locator, so it
+        # always reported 0 or 1 no matter how many elements actually matched.
+        report = self.run_case([{"op": "assert_count", "test_id": "item", "equals": 3}])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_assert_count_rejects_wrong_total_with_multiple_matches(self):
+        # With the .first bug this incorrectly passed, since .first.count() is 1
+        # whenever at least one "item" exists, even though 3 actually match.
+        report = self.run_case([{"op": "assert_count", "test_id": "item", "equals": 1}])
+        self.assertFalse(report["passed"])
+        self.assertIn("expected 1 matching element(s), got 3", report["cases"][0]["message"])
 
 
 if __name__ == "__main__":
