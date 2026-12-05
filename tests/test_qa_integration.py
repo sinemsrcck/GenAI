@@ -1,9 +1,9 @@
-"""Integration test for İrem's own module: QAAgent -> PlaywrightRunner -> RevisionPolicy.
+"""Integration test for İrem's own module: QAAgent -> TestRunner -> RevisionPolicy.
 
-REAL BROWSER for the PlaywrightRunner step (see tests/test_runner.py); QAAgent uses a
+REAL BROWSER for the TestRunner step (see tests/test_runner.py); QAAgent uses a
 mock LLM, the same approach Sinem's tests/test_developer_revision_flow.py uses for
 DeveloperAgent/RevisionAgent. This shows the three QA-owned pieces fit together:
-QAAgent's cases are exactly what PlaywrightRunner can execute, and its test_report
+QAAgent's cases are exactly what TestRunner can execute, and its test_report
 is exactly what RevisionPolicy expects.
 """
 
@@ -14,7 +14,9 @@ from unittest import mock
 
 from agents.qa import QAAgent
 from core.revision_policy import RevisionPolicy
-from testing.runner import PlaywrightRunner
+# Aliased on import: binding "TestRunner" at a test_*.py file's top level makes pytest
+# try to collect it as a test class (see tests/test_runner.py for the full reason).
+from testing.runner import TestRunner as PlaywrightRunner
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 

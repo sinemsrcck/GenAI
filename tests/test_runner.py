@@ -9,7 +9,14 @@ import json
 import unittest
 from pathlib import Path
 
-from testing.runner import ENTRY_FILE, PlaywrightRunner, RunnerError
+# Imported under local aliases: the public names stay TestRunner/TestRunnerError
+# (other modules - core/orchestrator.py, evaluation/acceptance, etc. - depend on
+# those), but binding "TestRunner" at the top level of a test_*.py file makes
+# pytest try to collect it as a test class and warn about its __init__. Aliasing
+# on import avoids that without renaming the shared public API.
+from testing.runner import ENTRY_FILE
+from testing.runner import TestRunner as PlaywrightRunner
+from testing.runner import TestRunnerError as RunnerError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
