@@ -1,0 +1,59 @@
+{
+  "note": "Real execution: QAAgent's cases come from a mock LLM (tests/fixtures/qa/test_cases.json), but this test_report itself was produced by actually running TestRunner (Playwright, headless Chromium) against examples/developer/todo/before.",
+  "source": "tests/test_integration.py::TestQAIntegration",
+  "passed": false,
+  "cases": [
+    {
+      "id": "TC-1",
+      "criterion_id": "AC-1",
+      "description": "Adding a task with valid text",
+      "status": "passed",
+      "message": ""
+    },
+    {
+      "id": "TC-2",
+      "criterion_id": "AC-2",
+      "description": "Submitting an empty input does not add a task",
+      "status": "failed",
+      "message": "step[2] (assert_count): expected 0 matching element(s), got 1"
+    },
+    {
+      "id": "TC-3",
+      "criterion_id": "AC-3",
+      "description": "Marking a task as completed",
+      "status": "passed",
+      "message": ""
+    },
+    {
+      "id": "TC-4",
+      "criterion_id": "AC-4",
+      "description": "Deleting a task",
+      "status": "failed",
+      "message": "step[2] (click) timed out: Locator.click: Timeout 5000ms exceeded."
+    },
+    {
+      "id": "TC-5",
+      "criterion_id": "AC-5",
+      "description": "Tasks remain after the page is refreshed",
+      "status": "failed",
+      "message": "step[3] (assert_count): expected 1 matching element(s), got 0"
+    }
+  ],
+  "errors": [
+    {
+      "case_id": "TC-2",
+      "criterion_id": "AC-2",
+      "message": "step[2] (assert_count): expected 0 matching element(s), got 1"
+    },
+    {
+      "case_id": "TC-4",
+      "criterion_id": "AC-4",
+      "message": "step[2] (click) timed out: Locator.click: Timeout 5000ms exceeded."
+    },
+    {
+      "case_id": "TC-5",
+      "criterion_id": "AC-5",
+      "message": "step[3] (assert_count): expected 1 matching element(s), got 0"
+    }
+  ]
+}
