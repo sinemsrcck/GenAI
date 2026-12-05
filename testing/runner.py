@@ -42,7 +42,7 @@ ENTRY_FILE = "index.html"
 _WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 
 
-class RunnerError(Exception):
+class TestRunnerError(Exception):
     """Raised for setup failures (bad files, server/browser launch problems).
 
     Not raised for a test case failing: that is reported as a "failed" entry in the
@@ -53,48 +53,48 @@ class RunnerError(Exception):
 def _check_safe_path(path: str, field: str) -> None:
     """Reject paths that are unsafe on Windows or POSIX. `field` names the path in error messages."""
     if "\x00" in path:
-        raise RunnerError(f"{field} contains a NUL character: {path!r}")
+        raise TestRunnerError(f"{field} contains a NUL character: {path!r}")
     if PurePosixPath(path).is_absolute() or PureWindowsPath(path).anchor:
-        raise RunnerError(f"{field} is an absolute path: {path!r}")
+        raise TestRunnerError(f"{field} is an absolute path: {path!r}")
     if ":" in path:
-        raise RunnerError(f"{field} contains ':' (NTFS alternate data stream): {path!r}")
+        raise TestRunnerError(f"{field} contains ':' (NTFS alternate data stream): {path!r}")
     parts = re.split(r"[\\/]", path)
     if ".." in parts:
-        raise RunnerError(f"{field} contains path traversal ('..'): {path!r}")
+        raise TestRunnerError(f"{field} contains path traversal ('..'): {path!r}")
     for part in parts:
         if part in ("", "."):
             continue
         if part[-1] in " .":
-            raise RunnerError(f"{field} has a path component ending with a space or dot: {path!r}")
+            raise TestRunnerError(f"{field} has a path component ending with a space or dot: {path!r}")
         if part.split(".")[0].rstrip(" ").upper() in _WINDOWS_RESERVED_NAMES:
-            raise RunnerError(f"{field} uses a reserved Windows device name: {path!r}")
+            raise TestRunnerError(f"{field} uses a reserved Windows device name: {path!r}")
 
 
 def _write_files(files: list, directory: Path) -> None:
     if not isinstance(files, list) or not files:
-        raise RunnerError("files must be a non-empty list.")
+        raise TestRunnerError("files must be a non-empty list.")
     paths = set()
     for i, entry in enumerate(files):
         if not isinstance(entry, dict):
-            raise RunnerError(f"files[{i}] must be an object with 'path' and 'content'.")
+            raise TestRunnerError(f"files[{i}] must be an object with 'path' and 'content'.")
         path, content = entry.get("path"), entry.get("content")
         if not isinstance(path, str) or not path.strip():
-            raise RunnerError(f"files[{i}].path must be a non-empty string.")
+            raise TestRunnerError(f"files[{i}].path must be a non-empty string.")
         if not isinstance(content, str):
-            raise RunnerError(f"files[{i}].content must be a string.")
+            raise TestRunnerError(f"files[{i}].content must be a string.")
         _check_safe_path(path, f"files[{i}].path")
         if path in paths:
-            raise RunnerError(f"Duplicate path in files: {path!r}")
+            raise TestRunnerError(f"Duplicate path in files: {path!r}")
         paths.add(path)
 
         target = (directory / path).resolve()
         if directory.resolve() not in target.parents:
-            raise RunnerError(f"files[{i}].path escapes the serving directory: {path!r}")
+            raise TestRunnerError(f"files[{i}].path escapes the serving directory: {path!r}")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
 
     if ENTRY_FILE not in paths:
-        raise RunnerError(f"files must include a {ENTRY_FILE!r} entry point.")
+        raise TestRunnerError(f"files must include a {ENTRY_FILE!r} entry point.")
 
 
 class _QuietHandler(http.server.SimpleHTTPRequestHandler):
@@ -171,10 +171,10 @@ def _run_step(page, step: dict, timeout_ms: int) -> None:
         if actual != step["equals"]:
             raise AssertionError(f"expected text {step['equals']!r}, got {actual!r}")
     else:
-        raise RunnerError(f"Unsupported op: {op!r}")
+        raise TestRunnerError(f"Unsupported op: {op!r}")
 
 
-class PlaywrightRunner:
+class TestRunner:
     def __init__(
         self,
         *,
@@ -189,12 +189,12 @@ class PlaywrightRunner:
     def run(self, files: list, cases: list) -> dict:
         """Run every case against the given files in a real headless browser.
 
-        Returns a test_report ``{"passed", "cases", "errors"}``. Raises RunnerError
+        Returns a test_report ``{"passed", "cases", "errors"}``. Raises TestRunnerError
         for setup problems (bad input, failure to launch); a case that fails during
         execution is reported with status "failed", not raised.
         """
         if not isinstance(cases, list) or not cases:
-            raise RunnerError("cases must be a non-empty list.")
+            raise TestRunnerError("cases must be a non-empty list.")
 
         with tempfile.TemporaryDirectory(prefix="devcrew_qa_") as tmp:
             directory = Path(tmp)
