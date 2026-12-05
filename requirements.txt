@@ -1,2 +1,4 @@
 pydantic>=2
 matplotlib
+playwright
+pytest
