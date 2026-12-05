@@ -196,9 +196,71 @@ class TestDeveloperIntegration(unittest.TestCase):
         self.assertEqual(result["changed_paths"], ["app.js"])
 
 
-@unittest.skip("waiting for the QA integration checks")
 class TestQAIntegration(unittest.TestCase):
-    """Irem."""
+    """Irem: agents/qa.py, testing/runner.py, core/revision_policy.py.
+
+    Mock LLM for QAAgent; real headless Chromium for TestRunner (skipped if Playwright
+    isn't installed, same guard as TestManagerOrchestratorIntegration above). Checks the
+    QA -> TestRunner -> RevisionPolicy chain against the same to-do app Sinem's and
+    Zeynep's classes use, so a case failing here points at a real cross-module mismatch.
+    """
+
+    TODO_BEFORE = TODO_AFTER.parent / "before"
+    POLICY_FIXTURES = ROOT / "tests" / "fixtures" / "revision_policy"
+
+    @staticmethod
+    def read_app(folder, paths=None):
+        return [{"path": p.name, "content": p.read_text(encoding="utf-8")}
+                for p in sorted(folder.iterdir())
+                if p.is_file() and not p.name.startswith(".") and (paths is None or p.name in paths)]
+
+    def setUp(self):
+        self.requirements = validate_output("requirements", load_json(DEV_FIXTURES / "requirements.json"))
+        self.architecture = validate_output("architecture", load_json(DEV_FIXTURES / "architecture.json"))
+        raw_cases = (QA_FIXTURES / "test_cases.json").read_text(encoding="utf-8")
+        self.cases = QAAgent(mock.Mock(return_value=raw_cases)).run(self.requirements, self.architecture)
+
+    def test_qa_cases_match_schema_and_cover_criteria(self):
+        validate_output("test_cases", {"cases": self.cases})
+        covered = {c["criterion_id"] for c in self.cases}
+        expected = {c["id"] for c in self.requirements["acceptance_criteria"]}
+        self.assertEqual(covered, expected)
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "playwright is not installed")
+    def test_buggy_app_fails_then_revision_policy_retries(self):
+        from testing.runner import TestRunner
+
+        files = validate_output("files", self.read_app(self.TODO_BEFORE))
+        test_report = validate_output("test_report", TestRunner().run(files, self.cases))
+        self.assertFalse(test_report["passed"])
+        failing = {c["id"] for c in test_report["cases"] if c["status"] == "failed"}
+        self.assertEqual(failing, {"TC-2", "TC-4", "TC-5"})
+
+        review_report = validate_output(
+            "review_report", load_json(self.POLICY_FIXTURES / "review_report_rejected.json")
+        )
+        decision = validate_output(
+            "revision_decision", decide_revision(test_report, review_report, revision_count=0)
+        )
+        self.assertTrue(decision["retry"])
+        for case_id in failing:
+            self.assertIn(case_id, decision["reason"])
+
+    @unittest.skipUnless(importlib.util.find_spec("playwright"), "playwright is not installed")
+    def test_fixed_app_passes_then_revision_policy_stops(self):
+        from testing.runner import TestRunner
+
+        files = validate_output("files", self.read_app(TODO_AFTER))
+        test_report = validate_output("test_report", TestRunner().run(files, self.cases))
+        self.assertTrue(test_report["passed"])
+
+        review_report = validate_output(
+            "review_report", load_json(self.POLICY_FIXTURES / "review_report_approved.json")
+        )
+        decision = validate_output(
+            "revision_decision", decide_revision(test_report, review_report, revision_count=1)
+        )
+        self.assertFalse(decision["retry"])
 
 
 class TestReviewIntegration(unittest.TestCase):
