@@ -1,0 +1,39 @@
+{
+  "id": "tip-calculator",
+  "description": "A browser calculator that adds a percentage tip to a bill and divides the total among the specified people. Required selectors: bill input uses bill-input, tip input uses tip-input, people input uses people-input, calculate button uses calc-btn, total amount uses total-amount, per person amount uses per-person, error message uses error-msg.",
+  "acceptance_criteria": [
+    {
+      "id": "B-1",
+      "text": "Enter bill 100, tip 15, and people 2, then click calc-btn. The displayed total is 115.00 and the per-person amount is 57.50, with no currency sign."
+    },
+    {
+      "id": "B-2",
+      "text": "Enter bill 10, tip 0, and people 3. Calculating shows a per-person amount of 3.33."
+    },
+    {
+      "id": "B-3",
+      "text": "Enter bill 20, tip 0, and people 2. Calculating shows 20.00 total and 10.00 per person."
+    },
+    {
+      "id": "B-4",
+      "text": "With bill 100, tip 15, and people 2, press Enter in each input in separate runs. Each run displays 115.00 and 57.50."
+    },
+    {
+      "id": "B-5",
+      "text": "Submit an empty or nonpositive bill, an empty or negative tip, or a people value that is empty, below 1, or fractional. Each invalid submission shows error-msg and no result."
+    },
+    {
+      "id": "B-6",
+      "text": "After an invalid calculation, submit bill 100, tip 15, and people 2. The result appears and error-msg is hidden."
+    }
+  ],
+  "required_test_ids": [
+    "bill-input",
+    "tip-input",
+    "people-input",
+    "calc-btn",
+    "total-amount",
+    "per-person",
+    "error-msg"
+  ]
+}

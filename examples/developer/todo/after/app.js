@@ -19,6 +19,26 @@ function addTask(text) {
   renderTasks();
 }
 
+function updateStats() {
+  const total = tasks.length;
+  const completed = tasks.filter((t) => t.completed).length;
+  const percent = total === 0 ? 0 : Math.round((completed / total) * 100);
+  document.getElementById('stat-total').textContent = String(total);
+  document.getElementById('stat-completed').textContent = String(completed);
+  document.getElementById('stat-remaining').textContent = String(total - completed);
+  document.getElementById('progress-value').textContent = percent + '%';
+  document.getElementById('progress-fill').style.strokeDashoffset = String(100 - percent);
+  document.getElementById('progress-ring').setAttribute('aria-valuenow', String(percent));
+  document.getElementById('progress-note').textContent = completed + ' of ' + total + ' tasks done';
+}
+
+function showToday() {
+  const today = new Date().toLocaleDateString('en-US', {
+    weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+  });
+  document.getElementById('today-date').textContent = today;
+}
+
 function renderTasks() {
   const list = document.getElementById('todo-list');
   list.replaceChildren();
@@ -31,6 +51,7 @@ function renderTasks() {
     checkbox.type = 'checkbox';
     checkbox.checked = task.completed;
     checkbox.setAttribute('data-testid', 'todo-checkbox');
+    checkbox.setAttribute('aria-label', 'Mark task as done');
     checkbox.addEventListener('change', () => {
       task.completed = checkbox.checked;
       saveTasks();
@@ -52,6 +73,7 @@ function renderTasks() {
     li.append(checkbox, span, del);
     list.appendChild(li);
   });
+  updateStats();
 }
 
 document.getElementById('todo-form').addEventListener('submit', (event) => {
@@ -60,6 +82,8 @@ document.getElementById('todo-form').addEventListener('submit', (event) => {
   addTask(input.value);
   input.value = '';
 });
+
+showToday();
 
 document.addEventListener('DOMContentLoaded', () => {
   tasks = loadTasks();

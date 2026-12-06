@@ -138,6 +138,15 @@ class TestPrompt(DeveloperAgentTestBase):
     def test_no_placeholders_left(self):
         self.assertNotIn("{{", self.prompt)
 
+    def test_design_guidelines_in_prompt(self):
+        for color in ("#DDF3E8", "#800020", "#F5EBDD", "#C4E8D5", "#FAF1E5", "#F0E4D4", "#52705F"):
+            self.assertIn(color, self.prompt)
+        self.assertIn("Design preferences stated in REQUIREMENTS", self.prompt)
+        self.assertIn("take priority over the defaults", self.prompt)
+        self.assertIn("Design never overrides rules 1-9", self.prompt)
+        self.assertIn("do not force one template on every app", self.prompt)
+        self.assertIn("must be computed from the app's real state", self.prompt)
+
     def test_prompt_sent_to_llm(self):
         llm = mock.Mock(return_value=response(VALID_FILES))
         DeveloperAgent(llm).run(self.requirements, self.architecture)

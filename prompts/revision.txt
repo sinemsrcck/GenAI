@@ -13,6 +13,7 @@ Rules:
 8. Handle user input safely. Insert user-provided text with textContent or createTextNode, never with innerHTML, outerHTML, insertAdjacentHTML or document.write.
 9. Write complete code. Do not leave TODO comments, placeholders, stubs or "..." anywhere.
 10. Do not claim that tests pass. Your changes will be verified separately by the QA agent.
+11. Keep the existing visual design: colors and palette (including CSS custom properties), typography, spacing, layout and responsive behavior (viewport meta tag and media queries). Do not change the design unless TEST REPORT or REVIEW REPORT reports a design, layout, contrast or accessibility problem; then change only what that problem needs. Any element you add must reuse the existing styles and colors. When you fix a functional bug, keep the color palette, the card layout and any existing displays (such as counters, progress indicators or dates) unchanged in appearance and still working.
 
 Output format:
 - Return only one valid JSON object. Do not use Markdown, code fences or any explanation before or after it.

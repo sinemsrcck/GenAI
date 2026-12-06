@@ -35,24 +35,641 @@ BUGGY_INDEX_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>To-Do List</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>daylight. · To-Do List</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <h1>To-Do List</h1>
-  <form id="todo-form">
-    <input id="todo-input" data-testid="todo-input" type="text" placeholder="New task">
-    <button type="submit" data-testid="add-btn">Add</button>
-  </form>
-  <ul id="todo-list" data-testid="todo-list"></ul>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <svg class="brand-icon" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true" focusable="false">
+          <rect width="32" height="32" rx="9" fill="#800020"/>
+          <circle cx="16" cy="16" r="5" fill="#F5EBDD"/>
+          <path d="M16 5v3M16 24v3M5 16h3M24 16h3M8.2 8.2l2.1 2.1M21.7 21.7l2.1 2.1M8.2 23.8l2.1-2.1M21.7 10.3l2.1-2.1" stroke="#F5EBDD" stroke-width="2" stroke-linecap="round"/>
+        </svg>
+        <span class="brand-name">daylight.</span>
+      </div>
+      <p class="tagline">Your personal planner</p>
+    </header>
+    <main>
+      <section class="welcome" aria-labelledby="welcome-title">
+        <div>
+          <p class="today" id="today-date">Today</p>
+          <h1 id="welcome-title">Make today count.</h1>
+          <p class="subtitle">A little progress is still progress.</p>
+        </div>
+        <svg class="flower" viewBox="0 0 120 160" width="120" height="160" aria-hidden="true" focusable="false">
+          <g fill="none" stroke="#800020" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M60 152V86"/>
+            <path d="M60 124c-15 0-27-9-31-23 15 0 27 9 31 23z"/>
+            <path d="M60 108c12 0 23-8 27-20-12 0-23 8-27 20z"/>
+            <g transform="translate(60 48)">
+              <ellipse cy="-20" rx="10" ry="18"/>
+              <ellipse cy="-20" rx="10" ry="18" transform="rotate(72)"/>
+              <ellipse cy="-20" rx="10" ry="18" transform="rotate(144)"/>
+              <ellipse cy="-20" rx="10" ry="18" transform="rotate(216)"/>
+              <ellipse cy="-20" rx="10" ry="18" transform="rotate(288)"/>
+              <circle r="7" fill="#800020"/>
+            </g>
+          </g>
+        </svg>
+      </section>
+      <section class="stats" aria-label="Task summary">
+        <div class="stat stat-total">
+          <p class="stat-label">Total tasks</p>
+          <p class="stat-value" id="stat-total">0</p>
+        </div>
+        <div class="stat stat-done">
+          <p class="stat-label">Completed</p>
+          <p class="stat-value" id="stat-completed">0</p>
+        </div>
+        <div class="stat stat-left">
+          <p class="stat-label">Remaining</p>
+          <p class="stat-value" id="stat-remaining">0</p>
+        </div>
+      </section>
+      <div class="board">
+        <section class="card tasks-card" aria-labelledby="tasks-title">
+          <h2 id="tasks-title">Today's tasks</h2>
+          <p class="card-intro">Add what matters and check it off when it is done.</p>
+          <form id="todo-form">
+            <input id="todo-input" data-testid="todo-input" type="text" placeholder="New task" autocomplete="off">
+            <button type="submit" data-testid="add-btn">Add</button>
+          </form>
+          <ul id="todo-list" data-testid="todo-list"></ul>
+        </section>
+        <aside class="side" aria-label="Progress">
+          <section class="card progress-card" aria-labelledby="progress-title">
+            <h2 id="progress-title">Progress</h2>
+            <div class="ring" id="progress-ring" role="progressbar" aria-labelledby="progress-title" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <svg viewBox="0 0 120 120" aria-hidden="true" focusable="false">
+                <circle class="ring-track" cx="60" cy="60" r="52" pathLength="100"/>
+                <circle class="ring-fill" id="progress-fill" cx="60" cy="60" r="52" pathLength="100"/>
+              </svg>
+              <p class="ring-value"><span id="progress-value">0%</span><span class="ring-caption">done</span></p>
+            </div>
+            <p class="progress-note" id="progress-note" aria-live="polite">0 of 0 tasks done</p>
+          </section>
+          <section class="card motivation-card" aria-label="Motivation">
+            <p class="motivation-title">Small steps, big things.</p>
+            <p class="motivation-text">Finish one task, then the next. That is how good days are made.</p>
+          </section>
+        </aside>
+      </div>
+    </main>
+    <footer class="footer">
+      <p>Designed for a calmer day.</p>
+      <p class="signature">DevCrew AI</p>
+    </footer>
+  </div>
   <script src="app.js"></script>
 </body>
 </html>
 """
 
-STYLE_CSS = """body { font-family: sans-serif; max-width: 480px; margin: 2rem auto; }
-li { display: flex; gap: 0.5rem; align-items: center; }
-li.done span { text-decoration: line-through; }
+# Shared by both versions: the revision fixes behavior only, so style.css stays unchanged.
+STYLE_CSS = """:root {
+  --mint: #DDF3E8;
+  --mint-support: #C4E8D5;
+  --burgundy: #800020;
+  --burgundy-dark: #590016;
+  --cream: #F5EBDD;
+  --cream-light: #FAF1E5;
+  --cream-dark: #F0E4D4;
+  --text: #292929;
+  --text-secondary: #52705F;
+  --line: rgba(128, 0, 32, 0.15);
+  --radius-lg: 28px;
+  --radius-md: 18px;
+  --radius-sm: 12px;
+  --shadow: 0 1px 2px rgba(41, 41, 41, 0.05), 0 18px 40px -20px rgba(82, 112, 95, 0.45);
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --font-body: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--mint);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+svg {
+  display: block;
+}
+
+.page {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 1.5rem 2rem 2.5rem;
+}
+
+/* Top bar */
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.5rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.brand-name {
+  font-family: var(--font-display);
+  font-size: 1.6rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--burgundy);
+}
+
+.tagline {
+  margin: 0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+/* Welcome */
+
+.welcome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2rem;
+  padding: 2.5rem 0 2rem;
+}
+
+.today {
+  margin: 0 0 0.5rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--burgundy);
+}
+
+.welcome h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.25rem, 5vw, 3.75rem);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+}
+
+.subtitle {
+  margin: 0.75rem 0 0;
+  font-size: 1.125rem;
+  color: var(--text-secondary);
+}
+
+.flower {
+  flex-shrink: 0;
+  width: 120px;
+  height: auto;
+}
+
+/* Bento stats */
+
+.stats {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr;
+  gap: 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 150px;
+  padding: 1.5rem 1.75rem;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.stat-label {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.stat-value {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(2.75rem, 5vw, 4rem);
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-total {
+  background: var(--burgundy);
+  color: var(--cream);
+}
+
+.stat-done {
+  background: var(--cream);
+  color: var(--burgundy);
+}
+
+.stat-done .stat-label {
+  color: var(--text-secondary);
+}
+
+.stat-left {
+  background: var(--mint-support);
+  color: var(--text);
+}
+
+.stat-left .stat-value {
+  color: var(--burgundy);
+}
+
+/* Board */
+
+.board {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.card {
+  padding: 1.75rem;
+  background: var(--cream-light);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+
+.card h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  font-weight: 700;
+}
+
+.card-intro {
+  margin: 0.25rem 0 1.25rem;
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+}
+
+#todo-form {
+  display: flex;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+/* Visually hidden, still read by screen readers. */
+#todo-form label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+#todo-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.85rem 1.1rem;
+  font: inherit;
+  color: inherit;
+  background: #FFFFFF;
+  border: 1.5px solid var(--cream-dark);
+  border-radius: var(--radius-sm);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+#todo-input::placeholder {
+  color: var(--text-secondary);
+}
+
+#todo-input:hover {
+  border-color: rgba(128, 0, 32, 0.35);
+}
+
+#todo-input:focus {
+  outline: none;
+  border-color: var(--burgundy);
+  box-shadow: 0 0 0 3px rgba(128, 0, 32, 0.18);
+}
+
+button {
+  font: inherit;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+button:focus-visible,
+input[type="checkbox"]:focus-visible {
+  outline: 3px solid var(--burgundy);
+  outline-offset: 2px;
+}
+
+#todo-form button {
+  padding: 0.85rem 1.5rem;
+  background: var(--burgundy);
+  color: var(--cream-light);
+  border: none;
+}
+
+#todo-form button:hover {
+  background: var(--burgundy-dark);
+}
+
+#todo-list {
+  display: grid;
+  gap: 0.6rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#todo-list:empty::before {
+  content: "No tasks yet. Add your first one above.";
+  display: block;
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--text-secondary);
+  background: var(--cream);
+  border: 1.5px dashed var(--cream-dark);
+  border-radius: var(--radius-md);
+}
+
+#todo-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.85rem 1rem;
+  background: var(--cream);
+  border: 1px solid var(--cream-dark);
+  border-radius: var(--radius-md);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+#todo-list li:hover {
+  border-color: rgba(128, 0, 32, 0.3);
+}
+
+#todo-list li.done {
+  background: var(--mint);
+  border-color: var(--mint-support);
+}
+
+#todo-list li input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin: 0;
+  accent-color: var(--burgundy);
+  cursor: pointer;
+}
+
+#todo-list li span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+#todo-list li.done span {
+  text-decoration: line-through;
+  color: var(--text-secondary);
+}
+
+#todo-list li button {
+  padding: 0.4rem 0.9rem;
+  font-size: 0.85rem;
+  background: transparent;
+  color: var(--burgundy);
+  border: 1.5px solid var(--burgundy);
+}
+
+#todo-list li button:hover {
+  background: var(--burgundy);
+  color: var(--cream-light);
+}
+
+/* Side column */
+
+.side {
+  display: grid;
+  gap: 1.25rem;
+}
+
+.progress-card {
+  text-align: center;
+}
+
+.ring {
+  position: relative;
+  width: 180px;
+  max-width: 100%;
+  aspect-ratio: 1;
+  margin: 1.25rem auto 1rem;
+}
+
+.ring svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+}
+
+.ring-track,
+.ring-fill {
+  fill: none;
+  stroke-width: 12;
+}
+
+.ring-track {
+  stroke: var(--cream-dark);
+}
+
+.ring-fill {
+  stroke: var(--burgundy);
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  transition: stroke-dashoffset 0.4s ease;
+}
+
+.ring-value {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+}
+
+#progress-value {
+  font-family: var(--font-display);
+  font-size: 2.5rem;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.ring-caption {
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.progress-note {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+.motivation-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  background: var(--burgundy);
+  color: var(--cream);
+}
+
+.motivation-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.motivation-text {
+  margin: 0.5rem 0 0;
+  font-size: 0.95rem;
+  color: var(--cream-dark);
+}
+
+/* Footer */
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.5rem;
+  margin-top: 2.5rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.footer p {
+  margin: 0;
+}
+
+.signature {
+  font-family: var(--font-display);
+  font-weight: 700;
+  color: var(--burgundy);
+}
+
+/* Responsive */
+
+@media (max-width: 960px) {
+  .board {
+    grid-template-columns: 1fr;
+  }
+
+  .side {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .page {
+    padding: 1rem 1rem 2rem;
+  }
+
+  .welcome {
+    gap: 1rem;
+    padding: 1.75rem 0 1.5rem;
+  }
+
+  .flower {
+    width: 72px;
+  }
+
+  .stats {
+    grid-template-columns: 1fr;
+    gap: 0.9rem;
+  }
+
+  .stat {
+    flex-direction: row;
+    align-items: center;
+    min-height: 0;
+    padding: 1.1rem 1.25rem;
+    border-radius: var(--radius-md);
+  }
+
+  .stat-value {
+    font-size: 2.25rem;
+  }
+
+  .side {
+    grid-template-columns: 1fr;
+  }
+
+  .card {
+    padding: 1.25rem;
+    border-radius: var(--radius-md);
+  }
+
+  #todo-form {
+    flex-direction: column;
+  }
+
+  #todo-form button {
+    width: 100%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+  }
+}
 """
 
 BUGGY_APP_JS = """let tasks = [];
@@ -71,6 +688,26 @@ function addTask(text) {
   renderTasks();
 }
 
+function updateStats() {
+  const total = tasks.length;
+  const completed = tasks.filter((t) => t.completed).length;
+  const percent = total === 0 ? 0 : Math.round((completed / total) * 100);
+  document.getElementById('stat-total').textContent = String(total);
+  document.getElementById('stat-completed').textContent = String(completed);
+  document.getElementById('stat-remaining').textContent = String(total - completed);
+  document.getElementById('progress-value').textContent = percent + '%';
+  document.getElementById('progress-fill').style.strokeDashoffset = String(100 - percent);
+  document.getElementById('progress-ring').setAttribute('aria-valuenow', String(percent));
+  document.getElementById('progress-note').textContent = completed + ' of ' + total + ' tasks done';
+}
+
+function showToday() {
+  const today = new Date().toLocaleDateString('en-US', {
+    weekday: 'long', month: 'long', day: 'numeric', year: 'numeric',
+  });
+  document.getElementById('today-date').textContent = today;
+}
+
 function renderTasks() {
   const list = document.getElementById('todo-list');
   list.replaceChildren();
@@ -83,6 +720,7 @@ function renderTasks() {
     checkbox.type = 'checkbox';
     checkbox.checked = task.completed;
     checkbox.setAttribute('data-testid', 'todo-checkbox');
+    checkbox.setAttribute('aria-label', 'Mark task as done');
     checkbox.addEventListener('change', () => {
       task.completed = checkbox.checked;
       saveTasks();
@@ -103,6 +741,7 @@ function renderTasks() {
     li.append(checkbox, span, del);
     list.appendChild(li);
   });
+  updateStats();
 }
 
 document.getElementById('todo-form').addEventListener('submit', (event) => {
@@ -111,13 +750,15 @@ document.getElementById('todo-form').addEventListener('submit', (event) => {
   addTask(input.value);
   input.value = '';
 });
+
+showToday();
 """
 
 # --- Revision output: targeted fixes for index.html and app.js; style.css untouched ---
 
 FIXED_INDEX_HTML = BUGGY_INDEX_HTML.replace(
-    '    <input id="todo-input"',
-    '    <label for="todo-input">New task</label>\n    <input id="todo-input"',
+    '            <input id="todo-input"',
+    '            <label for="todo-input">New task</label>\n            <input id="todo-input"',
 )
 
 FIXED_APP_JS = (
@@ -188,6 +829,24 @@ class TestDeveloperRevisionFlow(unittest.TestCase):
             self.assertIn(snippet, FIXED_APP_JS)
         self.assertNotIn("innerHTML", FIXED_APP_JS)
         self.assertEqual(FIXED_APP_JS.count("'todo.tasks'"), 1)
+
+    def test_both_versions_share_the_design(self):
+        for color in ("#DDF3E8", "#800020", "#F5EBDD", "#C4E8D5", "#FAF1E5", "#F0E4D4", "#52705F"):
+            self.assertIn(color, STYLE_CSS)
+        self.assertIn("max-width: 1240px", STYLE_CSS)
+        self.assertIn("@media (max-width: 640px)", STYLE_CSS)
+        self.assertNotIn("http", STYLE_CSS + BUGGY_INDEX_HTML)  # no external fonts, icons or styles
+        for html in (BUGGY_INDEX_HTML, FIXED_INDEX_HTML):
+            self.assertIn('<meta name="viewport" content="width=device-width, initial-scale=1">', html)
+            for element_id in ("today-date", "stat-total", "stat-completed", "stat-remaining",
+                               "progress-ring", "progress-fill", "progress-value", "progress-note"):
+                self.assertIn(f'id="{element_id}"', html)
+        for js in (BUGGY_APP_JS, FIXED_APP_JS):
+            self.assertIn("  updateStats();\n}", js)  # counters follow every render
+            self.assertIn("\nshowToday();\n", js)
+        # The revision adds only the label; the rest of the markup is unchanged.
+        self.assertEqual(FIXED_INDEX_HTML.replace('            <label for="todo-input">New task</label>\n', ""),
+                         BUGGY_INDEX_HTML)
 
     def test_developer_output_is_buggy_as_reported(self):
         self.assertNotIn("delete-btn", _testids_in(self.dev_files))
