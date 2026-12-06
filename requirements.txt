@@ -1,4 +1,6 @@
+
 pydantic>=2
 matplotlib
 playwright
 pytest
+streamlit>=1.68,<2
