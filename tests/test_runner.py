@@ -9,7 +9,14 @@ import json
 import unittest
 from pathlib import Path
 
-from testing.runner import ENTRY_FILE, TestRunner, TestRunnerError
+# Imported under local aliases: the public names stay TestRunner/TestRunnerError
+# (other modules - core/orchestrator.py, evaluation/acceptance, etc. - depend on
+# those), but binding "TestRunner" at the top level of a test_*.py file makes
+# pytest try to collect it as a test class and warn about its __init__. Aliasing
+# on import avoids that without renaming the shared public API.
+from testing.runner import ENTRY_FILE
+from testing.runner import TestRunner as PlaywrightRunner
+from testing.runner import TestRunnerError as RunnerError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -22,131 +29,26 @@ def load_fixture(*parts):
     return json.loads((FIXTURES.joinpath(*parts)).read_text(encoding="utf-8"))
 
 
-def runner(**kwargs):
-    kwargs.setdefault("action_timeout_ms", FAST_TIMEOUT_MS)
-    return TestRunner(**kwargs)
-
-
-# --- Same buggy/fixed to-do app content as tests/test_developer_revision_flow.py, ---
-# --- reused here to show the runner mechanically catches exactly those bugs.      ---
-
-STYLE_CSS = """body { font-family: sans-serif; max-width: 480px; margin: 2rem auto; }
-li { display: flex; gap: 0.5rem; align-items: center; }
-li.done span { text-decoration: line-through; }
-"""
-
-BUGGY_INDEX_HTML = """<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <title>To-Do List</title>
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <h1>To-Do List</h1>
-  <form id="todo-form">
-    <input id="todo-input" data-testid="todo-input" type="text" placeholder="New task">
-    <button type="submit" data-testid="add-btn">Add</button>
-  </form>
-  <ul id="todo-list" data-testid="todo-list"></ul>
-  <script src="app.js"></script>
-</body>
-</html>
-"""
-
-BUGGY_APP_JS = """let tasks = [];
-
-function loadTasks() {
-  return JSON.parse(localStorage.getItem('todo.tasks') || '[]');
-}
-
-function saveTasks() {
-  localStorage.setItem('todo.tasks', JSON.stringify(tasks));
-}
-
-function addTask(text) {
-  tasks.push({ id: Date.now().toString(), text: text, completed: false });
-  saveTasks();
-  renderTasks();
-}
-
-function renderTasks() {
-  const list = document.getElementById('todo-list');
-  list.replaceChildren();
-  tasks.forEach((task) => {
-    const li = document.createElement('li');
-    li.setAttribute('data-testid', 'todo-item');
-    li.className = task.completed ? 'done' : '';
-
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.checked = task.completed;
-    checkbox.setAttribute('data-testid', 'todo-checkbox');
-    checkbox.addEventListener('change', () => {
-      task.completed = checkbox.checked;
-      saveTasks();
-      renderTasks();
-    });
-
-    const span = document.createElement('span');
-    span.innerHTML = task.text;
-
-    const del = document.createElement('button');
-    del.textContent = 'Delete';
-    del.addEventListener('click', () => {
-      tasks = tasks.filter((t) => t.id !== task.id);
-      saveTasks();
-      renderTasks();
-    });
-
-    li.append(checkbox, span, del);
-    list.appendChild(li);
-  });
-}
-
-document.getElementById('todo-form').addEventListener('submit', (event) => {
-  event.preventDefault();
-  const input = document.getElementById('todo-input');
-  addTask(input.value);
-  input.value = '';
-});
-"""
-
-FIXED_INDEX_HTML = BUGGY_INDEX_HTML.replace(
-    '    <input id="todo-input"',
-    '    <label for="todo-input">New task</label>\n    <input id="todo-input"',
-)
-
-FIXED_APP_JS = (
-    BUGGY_APP_JS
-    .replace("let tasks = [];", "const STORAGE_KEY = 'todo.tasks';\nlet tasks = [];")
-    .replace("localStorage.getItem('todo.tasks')", "localStorage.getItem(STORAGE_KEY)")
-    .replace("localStorage.setItem('todo.tasks',", "localStorage.setItem(STORAGE_KEY,")
-    .replace(
-        "function addTask(text) {\n  tasks.push({ id: Date.now().toString(), text: text, completed: false });",
-        "function addTask(text) {\n  const trimmed = text.trim();\n  if (!trimmed) {\n    return;\n  }\n"
-        "  tasks.push({ id: Date.now().toString(), text: trimmed, completed: false });",
-    )
-    .replace("span.innerHTML = task.text;", "span.textContent = task.text;")
-    .replace(
-        "del.textContent = 'Delete';",
-        "del.textContent = 'Delete';\n    del.setAttribute('data-testid', 'delete-btn');",
-    )
-    + "\ndocument.addEventListener('DOMContentLoaded', () => {\n"
-      "  tasks = loadTasks();\n  renderTasks();\n});\n"
-)
-
-
-def files_for(index_html, app_js):
+def load_app_files(*parts):
+    """Read every file directly under tests/fixtures/<parts> into a files list."""
+    directory = FIXTURES.joinpath(*parts)
     return [
-        {"path": "index.html", "content": index_html},
-        {"path": "style.css", "content": STYLE_CSS},
-        {"path": "app.js", "content": app_js},
+        {"path": path.name, "content": path.read_text(encoding="utf-8")}
+        for path in sorted(directory.iterdir())
     ]
 
 
-BUGGY_FILES = files_for(BUGGY_INDEX_HTML, BUGGY_APP_JS)
-FIXED_FILES = files_for(FIXED_INDEX_HTML, FIXED_APP_JS)
+def runner(**kwargs):
+    kwargs.setdefault("action_timeout_ms", FAST_TIMEOUT_MS)
+    return PlaywrightRunner(**kwargs)
+
+
+# Same buggy/fixed to-do app content as tests/test_developer_revision_flow.py (see
+# tests/fixtures/runner/{buggy,fixed}/), reused here to show the runner mechanically
+# catches exactly those bugs. Kept as files on disk, not Python string constants, so
+# other test modules can load them without importing this test file.
+BUGGY_FILES = load_app_files("runner", "buggy")
+FIXED_FILES = load_app_files("runner", "fixed")
 CASES = load_fixture("qa", "test_cases.json")["cases"]
 
 
@@ -209,37 +111,37 @@ class TestRunnerAgainstBuggyApp(unittest.TestCase):
 
 class TestInputValidation(unittest.TestCase):
     def test_empty_cases_rejected(self):
-        with self.assertRaises(TestRunnerError) as ctx:
+        with self.assertRaises(RunnerError) as ctx:
             runner().run(FIXED_FILES, [])
         self.assertIn("cases must be a non-empty list", str(ctx.exception))
 
     def test_missing_entry_file_rejected(self):
         files = [{"path": "style.css", "content": "body{}"}]
-        with self.assertRaises(TestRunnerError) as ctx:
+        with self.assertRaises(RunnerError) as ctx:
             runner().run(files, CASES)
         self.assertIn(f"must include a {ENTRY_FILE!r} entry point", str(ctx.exception))
 
     def test_duplicate_path_rejected(self):
         files = FIXED_FILES + [{"path": "index.html", "content": "<html></html>"}]
-        with self.assertRaises(TestRunnerError) as ctx:
+        with self.assertRaises(RunnerError) as ctx:
             runner().run(files, CASES)
         self.assertIn("Duplicate path", str(ctx.exception))
 
     def test_path_traversal_rejected(self):
         files = FIXED_FILES + [{"path": "../evil.js", "content": "x"}]
-        with self.assertRaises(TestRunnerError) as ctx:
+        with self.assertRaises(RunnerError) as ctx:
             runner().run(files, CASES)
         self.assertIn("path traversal", str(ctx.exception))
 
     def test_absolute_path_rejected(self):
         files = FIXED_FILES + [{"path": "/etc/passwd", "content": "x"}]
-        with self.assertRaises(TestRunnerError) as ctx:
+        with self.assertRaises(RunnerError) as ctx:
             runner().run(files, CASES)
         self.assertIn("absolute path", str(ctx.exception))
 
     def test_missing_content_field_rejected(self):
         files = [{"path": "index.html"}]
-        with self.assertRaises(TestRunnerError) as ctx:
+        with self.assertRaises(RunnerError) as ctx:
             runner().run(files, CASES)
         self.assertIn("files[0].content must be a string", str(ctx.exception))
 
@@ -255,6 +157,11 @@ OPS_PAGE_HTML = """<!DOCTYPE html>
 <input type="checkbox" data-testid="agree-checkbox">
 <div data-testid="hidden-box" style="display:none">secret</div>
 <div data-testid="visible-box">shown</div>
+<ul>
+  <li data-testid="item">a</li>
+  <li data-testid="item">b</li>
+  <li data-testid="item">c</li>
+</ul>
 </body></html>
 """
 
@@ -315,6 +222,19 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertEqual(report["cases"][0]["status"], "failed")
         self.assertIn("timed out", report["cases"][0]["message"])
+
+    def test_assert_count_counts_every_match_not_just_the_first(self):
+        # Regression: assert_count used to run on a .first-narrowed locator, so it
+        # always reported 0 or 1 no matter how many elements actually matched.
+        report = self.run_case([{"op": "assert_count", "test_id": "item", "equals": 3}])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_assert_count_rejects_wrong_total_with_multiple_matches(self):
+        # With the .first bug this incorrectly passed, since .first.count() is 1
+        # whenever at least one "item" exists, even though 3 actually match.
+        report = self.run_case([{"op": "assert_count", "test_id": "item", "equals": 1}])
+        self.assertFalse(report["passed"])
+        self.assertIn("expected 1 matching element(s), got 3", report["cases"][0]["message"])
 
 
 if __name__ == "__main__":

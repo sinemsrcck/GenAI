@@ -137,7 +137,16 @@ def _run_step(page, step: dict, timeout_ms: int) -> None:
         page.reload(timeout=timeout_ms)
         return
 
-    locator = page.locator(_selector(step["test_id"])).first
+    base_locator = page.locator(_selector(step["test_id"]))
+    if op == "assert_count":
+        # Must count every match, not just the first: .first below would always
+        # report 0 or 1 regardless of how many elements actually matched.
+        actual = _wait_for_count(base_locator, step["equals"], timeout_ms)
+        if actual != step["equals"]:
+            raise AssertionError(f"expected {step['equals']} matching element(s), got {actual}")
+        return
+
+    locator = base_locator.first
     if op == "click":
         locator.click(timeout=timeout_ms)
     elif op == "fill":
@@ -156,10 +165,6 @@ def _run_step(page, step: dict, timeout_ms: int) -> None:
         actual = locator.is_checked(timeout=timeout_ms)
         if actual != step["checked"]:
             raise AssertionError(f"expected checked={step['checked']!r}, got {actual!r}")
-    elif op == "assert_count":
-        actual = _wait_for_count(locator, step["equals"], timeout_ms)
-        if actual != step["equals"]:
-            raise AssertionError(f"expected {step['equals']} matching element(s), got {actual}")
     elif op == "assert_text":
         locator.wait_for(state="visible", timeout=timeout_ms)
         actual = (locator.text_content(timeout=timeout_ms) or "").strip()
