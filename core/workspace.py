@@ -5,10 +5,10 @@ from core.schemas import GeneratedFile, check_safe_path
 
 
 def save_files(
-    files: list[GeneratedFile],
+    files: list[GeneratedFile | dict],
     workspace_dir: str | Path,
 ) -> list[Path]:
-    """Generated files are saved inside the workspace directory."""
+    """Safely save generated files inside the workspace directory."""
 
     root = Path(workspace_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -16,23 +16,29 @@ def save_files(
     saved_paths = []
 
     for file in files:
-        # Check whether the relative file path is safe.
-        safe_path = check_safe_path(file.path)
+        # Support both dictionaries and GeneratedFile objects.
+        validated_file = GeneratedFile.model_validate(file)
 
-        # Determine the destination.
+        # Validate the relative path.
+        safe_path = check_safe_path(validated_file.path)
+
+        # Resolve the destination.
         destination = (root / safe_path.replace("\\", "/")).resolve()
 
         # Prevent writing outside the workspace.
         if not destination.is_relative_to(root):
             raise ValueError(
-                f"File path escapes workspace: {file.path}"
+                f"File path escapes workspace: {validated_file.path}"
             )
 
-        # Create parent directories when needed.
+        # Create parent directories.
         destination.parent.mkdir(parents=True, exist_ok=True)
 
-        # Save the generated content.
-        destination.write_text(file.content, encoding="utf-8")
+        # Write UTF-8 content.
+        destination.write_text(
+            validated_file.content,
+            encoding="utf-8",
+        )
 
         saved_paths.append(destination)
 

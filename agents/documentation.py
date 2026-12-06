@@ -156,3 +156,19 @@ class DocumentationAgent:
             ) from exc
 
         return parse_response(raw)
+
+def create_documentation_hook(llm: LLMCallable):
+    """Create a documentation callback compatible with run_project."""
+
+    agent = DocumentationAgent(llm)
+
+    def documentation(
+        requirements: dict,
+        architecture: dict,
+        files: list,
+    ) -> str:
+        """Return README text for the orchestrator."""
+        result = agent.run(requirements, files)
+        return result.content
+
+    return documentation
