@@ -1,7 +1,8 @@
 """Browser checks for the "Daylight" to-do example in examples/developer/todo/.
 
 REAL BROWSER, NO LLM: the before/after apps (produced by the mock flow in
-tests/test_developer_revision_flow.py) are opened in headless Chromium with Playwright.
+tests/test_developer_revision_flow.py) are served over loopback HTTP and opened in
+headless Chromium with Playwright.
 The tests check that the summary counters, progress ring and date follow the real task
 state, that the intended bugs (before) and their fixes (after) behave as reported, and
 that the layout works at 320px, 768px and 1440px. Skipped when Playwright is missing.
@@ -9,7 +10,10 @@ that the layout works at 320px, 768px and 1440px. Skipped when Playwright is mis
 
 import datetime
 import unittest
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 try:
     from playwright.sync_api import sync_playwright
@@ -48,22 +52,28 @@ class _BrowserBase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._playwright = sync_playwright().start()
-        cls.browser = cls._playwright.chromium.launch()
+        handler = partial(SimpleHTTPRequestHandler, directory=str(EXAMPLE))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        cls.addClassCleanup(server.server_close)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(thread.join)
+        cls.addClassCleanup(server.shutdown)
+        cls.base_url = f"http://127.0.0.1:{server.server_port}"
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.browser.close()
-        cls._playwright.stop()
+        cls._playwright = sync_playwright().start()
+        cls.addClassCleanup(cls._playwright.stop)
+        cls.browser = cls._playwright.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
 
     def setUp(self):
         # A fresh context per test gives each test its own empty localStorage.
         self.context = self.browser.new_context(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
+        self.addCleanup(self.context.close)
         self.page = self.context.new_page()
         self.page_errors = []
         self.page.on("pageerror", lambda exc: self.page_errors.append(str(exc)))
-        self.page.goto((EXAMPLE / self.version / "index.html").as_uri())
-        self.addCleanup(self.context.close)
+        self.page.goto(f"{self.base_url}/{self.version}/index.html")
 
     def tearDown(self):
         self.assertEqual(self.page_errors, [], "JavaScript errors on the page")

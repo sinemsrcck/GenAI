@@ -7,7 +7,7 @@ Rules:
 2. Do not use external frameworks, libraries, CDNs, build tools or a backend. Everything runs in the browser from local files.
 3. Create exactly the files listed in ARCHITECTURE.files, with exactly the same paths. Do not add, rename or skip files.
 4. Satisfy every acceptance criterion in REQUIREMENTS.acceptance_criteria.
-5. Add every data-testid value listed in REQUIRED TEST IDS to the matching element, using the attribute data-testid="<value>". This includes elements created dynamically by JavaScript (for example, list items and their buttons). Use the values exactly as given.
+5. Add every data-testid value listed in REQUIRED TEST IDS to the matching element, using the attribute data-testid="<value>". This includes elements created dynamically by JavaScript. If a row and its text have separate test IDs, put the text ID on the element containing only that text. Use the values exactly as given, including on every instance of a repeated element.
 6. Link the files correctly: index.html must load the CSS file with <link rel="stylesheet" href="..."> and the JavaScript file with <script src="..."></script>, using the relative paths from ARCHITECTURE.files.
 7. Handle user input safely. Insert user-provided text with textContent or createTextNode, never with innerHTML, outerHTML, insertAdjacentHTML or document.write.
 8. Write complete code. Do not leave TODO comments, placeholders, stubs or "..." anywhere.

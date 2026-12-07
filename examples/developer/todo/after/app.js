@@ -59,6 +59,7 @@ function renderTasks() {
     });
 
     const span = document.createElement('span');
+    span.setAttribute('data-testid', 'todo-text');
     span.textContent = task.text;
 
     const del = document.createElement('button');

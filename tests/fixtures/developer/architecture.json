@@ -38,6 +38,7 @@
     "add_button": "add-btn",
     "task_list": "todo-list",
     "task_item": "todo-item",
+    "task_text": "todo-text",
     "task_checkbox": "todo-checkbox",
     "delete_button": "delete-btn"
   }
