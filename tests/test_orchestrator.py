@@ -243,3 +243,43 @@ def test_documentation_cannot_mutate_evaluated_files(monkeypatch):
     assert result["status"] == "success"
     assert result["files"] == app(0)
     assert result["reports"]["documentation"] == "Mock documentation."
+
+
+@pytest.mark.parametrize("pass_wrapper", [False, True])
+def test_llm_retry_budget_stops_project_through_agent(monkeypatch, pass_wrapper):
+    from urllib.error import HTTPError
+
+    from core import llm as client
+
+    monkeypatch.setenv("LLM_API_URL", "https://example.invalid/v1/chat/completions")
+    monkeypatch.setenv("LLM_MODEL", "fake-model")
+    monkeypatch.setenv("LLM_API_KEY", "fake-key")
+    monkeypatch.setenv("LLM_MAX_RETRIES", "2")
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "30")
+    monkeypatch.setattr(client.time, "monotonic", lambda: 10.0)
+    sleep = Mock()
+    monkeypatch.setattr(client.time, "sleep", sleep)
+    opener = Mock()
+    opener.open.side_effect = HTTPError(
+        "https://example.invalid/v1/chat/completions", 429, "upstream secret",
+        {"Retry-After": "15"}, None,
+    )
+    monkeypatch.setattr(client, "build_opener", lambda _: opener)
+    events = []
+
+    def wrapped(prompt):
+        return client.llm(prompt)
+
+    result = orchestrator.run_project(
+        REQUEST, llm=wrapped if pass_wrapper else None, on_event=events.append, timeout_seconds=2
+    )
+
+    assert validate_output("final_result", result) == result
+    assert result["status"] == "stopped"
+    assert result["revisions"] == 0 and result["files"] == []
+    assert "Project time budget reached." in result["logs"]
+    assert "upstream secret" not in json.dumps(events)
+    assert events[-1]["status"] == "stopped"
+    opener.open.assert_called_once()
+    assert opener.open.call_args.kwargs["timeout"] == 2.0
+    sleep.assert_not_called()

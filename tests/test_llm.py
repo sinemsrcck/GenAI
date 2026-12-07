@@ -16,6 +16,7 @@ def settings(monkeypatch):
     monkeypatch.setenv("LLM_API_KEY", "fake-key")
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "4.5")
     monkeypatch.setenv("LLM_MAX_RETRIES", "2")
+    monkeypatch.delenv("LLM_JSON_MODE", raising=False)
 
 
 @pytest.fixture
@@ -38,13 +39,13 @@ def text_response(text="model reply"):
     return response(json.dumps({"choices": [{"message": {"content": text}}]}).encode())
 
 
-def http_error(status):
+def http_error(status, headers=None, body=b"private prompt in upstream response"):
     return HTTPError(
         "https://example.invalid/v1/chat/completions",
         status,
         "fake-key in upstream error",
-        {},
-        io.BytesIO(b"private prompt in upstream response"),
+        headers or {},
+        io.BytesIO(body),
     )
 
 
@@ -83,7 +84,7 @@ def test_retries_transient_http_error(transport, status):
 
     assert client.llm("prompt") == "model reply"
     assert error.fp.closed
-    sleep.assert_called_once_with(0.5)
+    sleep.assert_called_once_with(20.0 if status == 429 else 0.5)
 
 
 def test_retry_limit_counts_additional_attempts(transport):
@@ -109,15 +110,21 @@ def test_zero_retries_exposes_safe_timeout_error(transport, monkeypatch):
     sleep.assert_not_called()
 
 
-@pytest.mark.parametrize("status", [307, 400, 401, 403, 404])
-def test_permanent_http_error_has_no_retry_or_sensitive_details(transport, status):
+@pytest.mark.parametrize("status,suffix", [
+    (307, ""),
+    (400, " Invalid request."),
+    (401, " Authentication failed."),
+    (403, " Access forbidden."),
+    (404, " Endpoint or model unavailable."),
+])
+def test_permanent_http_error_has_no_retry_or_sensitive_details(transport, status, suffix):
     opener, _, sleep = transport
     opener.open.side_effect = http_error(status)
 
     with pytest.raises(client.LLMRequestError) as exc:
         client.llm("private prompt")
 
-    assert str(exc.value) == f"LLM endpoint returned HTTP {status}."
+    assert str(exc.value) == f"LLM endpoint returned HTTP {status}.{suffix}"
     opener.open.assert_called_once()
     sleep.assert_not_called()
 
@@ -172,3 +179,82 @@ def test_import_requires_no_config_or_transport(monkeypatch):
 
     assert callable(runpy.run_path(client.__file__)["llm"])
     build_opener.assert_not_called()
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ('[{"ready":true}]', '{"ready": true}'),
+    ('[{"files":[]},{"path":"index.html","content":"OK"}]',
+     '{"files": [{"path": "index.html", "content": "OK"}]}'),
+    ('[{"id":"first","id":"second"}]', None),
+    ('[{"files":[]},{"path":"index.html","path":"app.js","content":"OK"}]', None),
+    ('[{"nested":{"id":1,"id":2}}]', None),
+])
+def test_json_mode_payload_and_safe_normalization(monkeypatch, transport, raw, expected):
+    monkeypatch.setenv("LLM_JSON_MODE", "1")
+    opener, _, _ = transport
+    opener.open.return_value = text_response(raw)
+
+    assert client.llm("Return JSON") == (raw if expected is None else expected)
+    request, = opener.open.call_args.args
+    assert json.loads(request.data)["response_format"] == {"type": "json_object"}
+    assert request.get_header("User-agent") == "DevCrewAI/1.0"
+
+
+def test_json_mode_off_preserves_arrays(transport):
+    opener, _, _ = transport
+    raw = '[{"ready":true}]'
+    opener.open.return_value = text_response(raw)
+
+    assert client.llm("Return JSON") == raw
+    assert "response_format" not in json.loads(opener.open.call_args.args[0].data)
+
+
+def test_groq_validation_failure_retries_without_disclosing_detail(transport):
+    opener, _, sleep = transport
+    body = b'{"error":{"code":"json_validate_failed","message":"private prompt and fake-key"}}'
+    opener.open.side_effect = [http_error(400, body=body) for _ in range(3)]
+
+    with pytest.raises(client.LLMRequestError) as error:
+        client.llm("private prompt")
+
+    assert str(error.value) == (
+        "LLM endpoint returned HTTP 400. Provider could not generate valid JSON. Attempts: 3."
+    )
+    assert opener.open.call_count == 3
+    assert [call.args for call in sleep.call_args_list] == [(0.5,), (1.0,)]
+
+
+@pytest.mark.parametrize("headers,wait", [({"Retry-After": "2"}, 2), ({}, 1.85)])
+def test_rate_limit_uses_internal_retry_hint(transport, headers, wait):
+    opener, _, sleep = transport
+    body = b'{"error":{"message":"Please try again in 850ms. private prompt"}}'
+    opener.open.side_effect = [http_error(429, headers=headers, body=body), text_response()]
+
+    assert client.llm("private prompt") == "model reply"
+    sleep.assert_called_once_with(wait)
+
+
+def test_oversized_backoff_does_not_sleep_or_retry(monkeypatch, transport):
+    opener, _, sleep = transport
+    opener.open.side_effect = http_error(429, headers={"Retry-After": "50"})
+    monkeypatch.setattr(client.time, "monotonic", lambda: 10.0)
+
+    with client.project_budget(12.0), pytest.raises(client.LLMRequestError, match="time budget"):
+        client.llm("prompt")
+
+    opener.open.assert_called_once()
+    assert opener.open.call_args.kwargs["timeout"] == 2.0
+    sleep.assert_not_called()
+
+
+def test_rechecks_budget_after_sleep_before_retry(monkeypatch, transport):
+    opener, _, sleep = transport
+    opener.open.side_effect = http_error(503)
+    clock = Mock(side_effect=[10.0, 10.0, 10.0, 12.0])
+    monkeypatch.setattr(client.time, "monotonic", clock)
+
+    with client.project_budget(12.0), pytest.raises(client.LLMRequestError, match="time budget"):
+        client.llm("prompt")
+
+    opener.open.assert_called_once()
+    sleep.assert_called_once_with(0.5)

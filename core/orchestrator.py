@@ -43,6 +43,7 @@ def run_project(
 
     model = shared_llm.llm if llm is None else llm
     started = time.monotonic()
+    deadline = started + timeout_seconds
     files = []
     reports = {}
     logs = []
@@ -66,23 +67,27 @@ def run_project(
                 on_event = None
 
     def check_time() -> None:
-        if time.monotonic() - started >= timeout_seconds:
+        if time.monotonic() >= deadline:
             raise _StopProject("Project time budget reached.")
 
     def stage(name, operation, *args, schema=None):
         nonlocal revisions
         check_time()
         emit(name, "started", f"{name} started.")
-        try:
-            output = operation(*args)
-            if schema is not None:
-                output = validate_output(schema, output)
-        except SchemaValidationError:
-            emit(name, "error", f"{name} failed output validation.")
-            raise
-        except Exception:
-            emit(name, "error", f"{name} failed.")
-            raise
+        with shared_llm.project_budget(deadline) as budget:
+            try:
+                output = operation(*args)
+                if schema is not None:
+                    output = validate_output(schema, output)
+            except Exception as exc:
+                if budget.blocked or time.monotonic() >= deadline:
+                    emit(name, "error", f"{name} stopped at the project time budget.")
+                    raise _StopProject("Project time budget reached.") from None
+                if isinstance(exc, SchemaValidationError):
+                    emit(name, "error", f"{name} failed output validation.")
+                else:
+                    emit(name, "error", f"{name} failed.")
+                raise
 
         if name == "Revision":
             revisions += 1

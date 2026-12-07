@@ -6,8 +6,11 @@ import json
 import os
 import re
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import TIMEOUT_MAX
+from typing import Iterator
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -23,6 +26,37 @@ class LLMConfigurationError(LLMError):
 
 class LLMRequestError(LLMError):
     """The request or response could not be used."""
+
+
+@dataclass
+class _Budget:
+    deadline: float
+    blocked: bool = False
+
+
+_budget: ContextVar[_Budget | None] = ContextVar("llm_budget", default=None)
+
+
+@contextmanager
+def project_budget(deadline: float) -> Iterator[_Budget]:
+    """Share a monotonic deadline with LLM calls made during one project stage."""
+    budget = _Budget(deadline)
+    token = _budget.set(budget)
+    try:
+        yield budget
+    finally:
+        _budget.reset(token)
+
+
+def _remaining_time(wait: float = 0) -> float:
+    budget = _budget.get()
+    if budget is None:
+        return float("inf")
+    remaining = budget.deadline - time.monotonic()
+    if remaining <= wait:
+        budget.blocked = True
+        raise LLMRequestError("Project time budget reached.")
+    return remaining
 
 
 @dataclass(frozen=True)
@@ -115,6 +149,13 @@ def _json_mode() -> bool:
     return os.getenv("LLM_JSON_MODE", "").strip().lower() in {"1", "true", "yes"}
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("Duplicate JSON key.")
+    return result
+
+
 def _unwrap_single_object(text: str) -> str:
     """JSON mode only: some models wrap the object in a one-item list ([{...}]).
 
@@ -122,7 +163,7 @@ def _unwrap_single_object(text: str) -> str:
     Anything else is returned unchanged for the agent to validate.
     """
     try:
-        data = json.loads(text)
+        data = json.loads(text, object_pairs_hook=_unique_object)
     except (ValueError, RecursionError):
         return text
     if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
@@ -155,10 +196,10 @@ def _retry_after_seconds(headers) -> float | None:
 
 def _wait_hint_seconds(detail: str) -> float:
     """'Please try again in 6.5s' / '850ms' / '1m2.5s' -> seconds (default 20, max 60)."""
-    m = re.search(r"try again in\s+(?:(\d+)m)?([\d.]+)(ms|s)", detail or "")
+    m = re.search(r"try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)(ms|s)", detail or "")
     if not m:
         return 20.0
-    seconds = float(m.group(2)) / (1000 if m.group(3) == "ms" else 1) + 60 * int(m.group(1) or 0)
+    seconds = float(m.group(2)) / (1000 if m.group(3) == "ms" else 1) + 60 * float(m.group(1) or 0)
     return min(seconds + 1.0, _MAX_RETRY_AFTER)
 
 
@@ -222,23 +263,35 @@ def llm(prompt: str) -> str:
     for attempt in range(settings.max_retries + 1):
         retry_after = None
         try:
-            with opener.open(request, timeout=settings.timeout) as response:
+            timeout = min(settings.timeout, _remaining_time())
+            with opener.open(request, timeout=timeout) as response:
                 text = _response_text(response.read())
-                return _unwrap_single_object(text) if json_mode else text
+            _remaining_time()
+            return _unwrap_single_object(text) if json_mode else text
         except HTTPError as exc:
             message = f"LLM endpoint returned HTTP {exc.code}."
             retryable = exc.code in _RETRYABLE_HTTP
+            category = {
+                400: "Invalid request.",
+                401: "Authentication failed.",
+                403: "Access forbidden.",
+                404: "Endpoint or model unavailable.",
+                413: "Request too large.",
+                422: "Request could not be processed.",
+                429: "Rate limit exceeded.",
+            }.get(exc.code)
             if exc.code == 429:
                 retry_after = _retry_after_seconds(exc.headers)
             if exc.code in (400, 413, 422, 429):
                 code, detail = _error_detail(exc)
-                if detail:
-                    message = f"{message} {detail[:200]}"
                 if exc.code == 429 and retry_after is None:
                     retry_after = _wait_hint_seconds(detail)
                 # Groq JSON mode: the model produced invalid JSON this time; a new attempt usually works.
                 if code == "json_validate_failed":
+                    category = "Provider could not generate valid JSON."
                     retryable = True
+            if category:
+                message = f"{message} {category}"
             exc.close()
         except (http.client.RemoteDisconnected, http.client.IncompleteRead):
             message, retryable = "LLM connection ended before the response was complete.", True
@@ -247,9 +300,12 @@ def llm(prompt: str) -> str:
         except (http.client.HTTPException, ValueError):
             message, retryable = "LLM request failed. Check the endpoint configuration.", False
 
+        _remaining_time()
         if not retryable:
             raise LLMRequestError(message)
         if attempt == settings.max_retries:
             raise LLMRequestError(f"{message} Attempts: {attempt + 1}.")
         # Rate limits (429) usually say how long to wait; honour it up to a minute.
-        time.sleep(retry_after if retry_after is not None else min(0.5 * 2**attempt, 4.0))
+        delay = retry_after if retry_after is not None else min(0.5 * 2**attempt, 4.0)
+        _remaining_time(delay)
+        time.sleep(delay)
