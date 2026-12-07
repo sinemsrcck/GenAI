@@ -32,7 +32,8 @@ them from your shell or configure them through the environment's secret settings
 `LLM_API_URL` is the full HTTPS Chat Completions endpoint, `LLM_MODEL` is the
 provider's model identifier, and `LLM_API_KEY` supplies the Bearer credential.
 `LLM_TIMEOUT_SECONDS` is a socket timeout within the platform range, and
-`LLM_MAX_RETRIES` counts additional attempts. The configured endpoint receives
+`LLM_MAX_RETRIES` counts additional attempts. Set `LLM_JSON_MODE=1` for models supporting Chat Completions JSON object mode.
+The default (`0`) leaves the response format unchanged. The configured endpoint receives
 both the credential and the model input, which can include project requirements
 and generated files. Use the team's trusted provider endpoint.
 
@@ -60,8 +61,11 @@ so prior reports are cleared after a revision.
 | `stopped` | The time budget, runner suite budget, or two-revision limit was reached. |
 
 The project budget uses a monotonic clock and is checked between synchronous
-stages. A running browser operation or LLM call can finish after the budget has
-expired. Stage-specific limits still apply. Runner setup exceptions and runner
+stages. The shared LLM client caps each socket timeout at the remaining budget
+and stops before starting an attempt or retry wait that would exhaust it.
+A socket timeout limits individual blocking operations, so a synchronous response,
+browser operation, or custom LLM callable can still finish after the deadline.
+Stage-specific limits still apply. Runner setup exceptions and runner
 reports labeled `browser error:` stop as infrastructure failures. A runner report
 indicating its total suite budget was reached stops the project without a revision.
 Case assertions and action timeouts reported by the runner still feed the revision policy.
