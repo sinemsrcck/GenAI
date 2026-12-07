@@ -76,6 +76,9 @@ def multi_agent_system(llm: Callable[[str], str], run_project: Optional[Callable
             files = final.get("files") or []
             if final.get("status") != "success":
                 error = f"run_project status: {final.get('status')}"
+                reason = _failure_reason(final.get("logs") or [])
+                if reason:
+                    error += f" ({reason})"
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
         seconds = clock() - start
@@ -97,6 +100,20 @@ def multi_agent_system(llm: Callable[[str], str], run_project: Optional[Callable
     return system
 
 
+def _failure_reason(logs: list) -> Optional[str]:
+    """The stage that stopped run_project, from its logs (e.g. 'Developer failed.')."""
+    for message in reversed(logs):
+        if not isinstance(message, str):
+            continue
+        if message.startswith("Project "):
+            if "time budget" in message or "limit" in message:
+                return message
+            continue
+        if "failed" in message or "stopped" in message:
+            return message
+    return None
+
+
 def save_app(files: list, folder: Path) -> None:
     """Write one generated app, replacing an earlier run in the same folder."""
     files = validate_output("files", files)  # rejects absolute paths and '..'
@@ -110,7 +127,8 @@ def save_app(files: list, folder: Path) -> None:
 
 def run_experiment(systems: dict, tasks: Optional[list] = None, repeats: int = 3,
                    results_path: Optional[Path] = RESULTS_PATH, log: Callable[[str], None] = print,
-                   runs_dir: Optional[Path] = None) -> list:
+                   runs_dir: Optional[Path] = None, pause: float = 0.0,
+                   sleep: Callable[[float], None] = time.sleep) -> list:
     """Run every system on every task ``repeats`` times; return the rows.
 
     The CSV is rewritten after every run, so a crash half way keeps the finished runs. A system
@@ -121,6 +139,8 @@ def run_experiment(systems: dict, tasks: Optional[list] = None, repeats: int = 3
     for task_id in tasks:
         for run in range(1, repeats + 1):
             for name, system in systems.items():
+                if rows and pause > 0:  # spread requests out to stay under the API rate limit
+                    sleep(pause)
                 try:
                     result = system(task_id, run)
                 except Exception as exc:
@@ -204,6 +224,8 @@ def main(argv: Optional[list] = None) -> int:
     parser.add_argument("--tasks", nargs="+", choices=list_tasks())
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--results", type=Path, default=RESULTS_PATH)
+    parser.add_argument("--pause", type=float, default=0.0,
+                        help="seconds to wait between runs (free API tiers have per-minute limits)")
     args = parser.parse_args(argv)
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
@@ -215,7 +237,7 @@ def main(argv: Optional[list] = None) -> int:
     if "multi" in args.systems:
         systems["multi"] = multi_agent_system(llm, run_project=_require("core.orchestrator", "run_project"))
     rows = run_experiment(systems, tasks=args.tasks, repeats=args.repeats,
-                          results_path=args.results, runs_dir=RUNS_DIR)
+                          results_path=args.results, runs_dir=RUNS_DIR, pause=args.pause)
     for line in summarize(rows):
         print(line)
     return 0

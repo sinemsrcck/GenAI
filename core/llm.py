@@ -4,6 +4,7 @@ import errno
 import http.client
 import json
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from threading import TIMEOUT_MAX
@@ -110,6 +111,70 @@ def _network_failure(exc: OSError | URLError) -> tuple[str, bool]:
     return "LLM connection failed. Check the endpoint, network access, and TLS configuration.", False
 
 
+def _json_mode() -> bool:
+    return os.getenv("LLM_JSON_MODE", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _unwrap_single_object(text: str) -> str:
+    """JSON mode only: some models wrap the object in a one-item list ([{...}]).
+
+    Every agent expects a single JSON object, so return that object instead.
+    Anything else is returned unchanged for the agent to validate.
+    """
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return text
+    if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+        return json.dumps(data[0], ensure_ascii=False)
+    # Seen with gpt-oss: [{"files": [first file]}, {second file}, {third file}].
+    # Put the stray file objects back into "files".
+    if (
+        isinstance(data, list) and data
+        and isinstance(data[0], dict) and isinstance(data[0].get("files"), list)
+        and all(isinstance(item, dict) and "path" in item and "content" in item for item in data[1:])
+    ):
+        merged = dict(data[0])
+        merged["files"] = list(data[0]["files"]) + list(data[1:])
+        return json.dumps(merged, ensure_ascii=False)
+    return text
+
+
+_MAX_RETRY_AFTER = 60.0
+
+
+def _retry_after_seconds(headers) -> float | None:
+    try:
+        value = float((headers or {}).get("Retry-After", ""))
+    except (TypeError, ValueError):
+        return None
+    if value != value or value < 0:  # NaN or negative
+        return None
+    return min(value, _MAX_RETRY_AFTER)
+
+
+def _wait_hint_seconds(detail: str) -> float:
+    """'Please try again in 6.5s' / '850ms' / '1m2.5s' -> seconds (default 20, max 60)."""
+    m = re.search(r"try again in\s+(?:(\d+)m)?([\d.]+)(ms|s)", detail or "")
+    if not m:
+        return 20.0
+    seconds = float(m.group(2)) / (1000 if m.group(3) == "ms" else 1) + 60 * int(m.group(1) or 0)
+    return min(seconds + 1.0, _MAX_RETRY_AFTER)
+
+
+def _error_detail(exc: HTTPError) -> tuple[str, str]:
+    """Provider's error code and short message (e.g. which rate limit was hit), never the request."""
+    try:
+        data = json.loads(exc.read(2_000_000))
+        error = data.get("error", {}) if isinstance(data, dict) else {}
+        if not isinstance(error, dict):
+            return "", ""
+        code, detail = str(error.get("code") or ""), str(error.get("message") or "")
+    except Exception:
+        return "", ""
+    return code, " ".join(detail.split())
+
+
 def _response_text(body: bytes) -> str:
     try:
         content = json.loads(body)["choices"][0]["message"]["content"]
@@ -130,10 +195,16 @@ def llm(prompt: str) -> str:
         raise LLMRequestError("LLM prompt must be a non-empty string.")
 
     settings = _load_settings()
-    body = json.dumps({
+    payload = {
         "model": settings.model,
         "messages": [{"role": "user", "content": prompt}],
-    }).encode("utf-8")
+    }
+    # Opt-in: ask the provider for a guaranteed-valid JSON object (OpenAI-compatible
+    # JSON mode). Every agent expects a JSON object, so this avoids broken escapes in code.
+    json_mode = _json_mode()
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+    body = json.dumps(payload).encode("utf-8")
     request = Request(
         settings.url,
         data=body,
@@ -141,17 +212,33 @@ def llm(prompt: str) -> str:
             "Authorization": f"Bearer {settings.api_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
+            # Some providers (e.g. Groq behind Cloudflare) reject Python's default
+            # "Python-urllib" User-Agent with HTTP 403 (error 1010).
+            "User-Agent": "DevCrewAI/1.0",
         },
         method="POST",
     )
     opener = build_opener(_NoRedirects())
     for attempt in range(settings.max_retries + 1):
+        retry_after = None
         try:
             with opener.open(request, timeout=settings.timeout) as response:
-                return _response_text(response.read())
+                text = _response_text(response.read())
+                return _unwrap_single_object(text) if json_mode else text
         except HTTPError as exc:
             message = f"LLM endpoint returned HTTP {exc.code}."
             retryable = exc.code in _RETRYABLE_HTTP
+            if exc.code == 429:
+                retry_after = _retry_after_seconds(exc.headers)
+            if exc.code in (400, 413, 422, 429):
+                code, detail = _error_detail(exc)
+                if detail:
+                    message = f"{message} {detail[:200]}"
+                if exc.code == 429 and retry_after is None:
+                    retry_after = _wait_hint_seconds(detail)
+                # Groq JSON mode: the model produced invalid JSON this time; a new attempt usually works.
+                if code == "json_validate_failed":
+                    retryable = True
             exc.close()
         except (http.client.RemoteDisconnected, http.client.IncompleteRead):
             message, retryable = "LLM connection ended before the response was complete.", True
@@ -164,4 +251,5 @@ def llm(prompt: str) -> str:
             raise LLMRequestError(message)
         if attempt == settings.max_retries:
             raise LLMRequestError(f"{message} Attempts: {attempt + 1}.")
-        time.sleep(min(0.5 * 2**attempt, 4.0))
+        # Rate limits (429) usually say how long to wait; honour it up to a minute.
+        time.sleep(retry_after if retry_after is not None else min(0.5 * 2**attempt, 4.0))
