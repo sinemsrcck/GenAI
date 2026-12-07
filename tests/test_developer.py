@@ -11,6 +11,7 @@ from agents.developer import (
     DeveloperAgent,
     DeveloperAgentError,
     build_prompt,
+    build_retry_prompt,
     load_prompt_template,
     parse_response,
 )
@@ -467,6 +468,97 @@ class TestUtf8Validation(DeveloperAgentTestBase):
     def test_non_ascii_content_accepted(self):
         files = VALID_FILES[:2] + [{"path": "app.js", "content": "alert('Görev eklendi ✓');"}]
         self.assertEqual(self.run_agent(response(files))[2]["content"], "alert('Görev eklendi ✓');")
+
+
+class TestOutputRetry(DeveloperAgentTestBase):
+    """Invalid LLM output is retried exactly once with the validation error; LLM call failures are not."""
+
+    def run_with(self, *outputs):
+        llm = mock.Mock(side_effect=list(outputs))
+        return llm, (lambda: DeveloperAgent(llm).run(self.requirements, self.architecture))
+
+    def prompts(self, llm):
+        return [c.args[0] for c in llm.call_args_list]
+
+    def test_valid_first_output_makes_one_call(self):
+        llm, run = self.run_with(response(VALID_FILES))
+        self.assertEqual(run(), VALID_FILES)
+        self.assertEqual(llm.call_count, 1)
+
+    def test_broken_json_then_valid(self):
+        llm, run = self.run_with('{"files": [', response(VALID_FILES))
+        self.assertEqual(run(), VALID_FILES)
+        self.assertEqual(llm.call_count, 2)
+        first, second = self.prompts(llm)
+        self.assertTrue(second.startswith(first))  # same task, with the error appended
+        self.assertIn("YOUR PREVIOUS RESPONSE WAS REJECTED:\nLLM response is not valid JSON", second)
+        self.assertIn("one entry for every file in ARCHITECTURE.files", second)
+
+    def test_missing_file_then_valid(self):
+        llm, run = self.run_with(response(VALID_FILES[:2]), response(VALID_FILES))
+        self.assertEqual(run(), VALID_FILES)
+        self.assertEqual(llm.call_count, 2)
+        self.assertIn("Missing files from architecture plan: app.js", self.prompts(llm)[1])
+
+    def test_both_outputs_invalid(self):
+        llm, run = self.run_with("not json", response(VALID_FILES[:1]))
+        with self.assertRaises(DeveloperAgentError) as ctx:
+            run()
+        self.assertEqual(llm.call_count, 2)
+        message = str(ctx.exception)
+        self.assertIn("still invalid after one retry", message)
+        self.assertIn("Missing files from architecture plan: style.css, app.js", message)
+        self.assertIn("first attempt: LLM response is not valid JSON", message)
+
+    def test_retry_is_not_repeated(self):
+        llm, run = self.run_with("bad", "bad", response(VALID_FILES))
+        with self.assertRaises(DeveloperAgentError):
+            run()
+        self.assertEqual(llm.call_count, 2)
+
+    def test_llm_call_failure_is_not_retried(self):
+        llm, run = self.run_with(ConnectionError("quota exceeded"), response(VALID_FILES))
+        with self.assertRaises(DeveloperAgentError) as ctx:
+            run()
+        self.assertEqual(llm.call_count, 1)
+        self.assertEqual(str(ctx.exception), "LLM call failed: quota exceeded")
+        self.assertIsInstance(ctx.exception.__cause__, ConnectionError)
+
+    def test_llm_call_failure_during_retry(self):
+        llm, run = self.run_with("bad", TimeoutError("provider timeout"))
+        with self.assertRaises(DeveloperAgentError) as ctx:
+            run()
+        self.assertEqual(llm.call_count, 2)
+        self.assertEqual(str(ctx.exception), "LLM call failed: provider timeout")
+        self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
+
+    def test_invalid_input_makes_no_call(self):
+        llm, _ = self.run_with(response(VALID_FILES))
+        with self.assertRaises(DeveloperAgentError):
+            DeveloperAgent(llm).run(self.requirements, dict(self.architecture, files=[{"path": "../x.js"}]))
+        llm.assert_not_called()
+
+    def test_security_checks_apply_to_both_attempts(self):
+        unsafe = response(VALID_FILES + [{"path": "..\\evil.js", "content": "x"}])
+        llm, run = self.run_with(unsafe, unsafe)
+        with self.assertRaises(DeveloperAgentError) as ctx:
+            run()
+        self.assertEqual(llm.call_count, 2)
+        self.assertIn("path traversal", str(ctx.exception))
+
+        for bad in (unsafe, response(VALID_FILES[:2] + [{"path": "app.js", "content": " "}]),
+                    response(VALID_FILES + [{"path": "server.py", "content": "x"}])):
+            with self.subTest(bad=bad[:60]):
+                llm, run = self.run_with(response(VALID_FILES), bad)
+                self.assertEqual(run(), VALID_FILES)  # a valid first answer is never replaced
+                self.assertEqual(llm.call_count, 1)
+
+    def test_retry_prompt_error_is_shortened(self):
+        error = DeveloperAgentError("File not in architecture plan: " + "x" * 5000)
+        prompt = build_retry_prompt("PROMPT", error)
+        self.assertTrue(prompt.startswith("PROMPT\n\nYOUR PREVIOUS RESPONSE WAS REJECTED:\n"))
+        self.assertLess(len(prompt), 1500)
+        self.assertIn("x...", prompt)
 
 
 if __name__ == "__main__":
