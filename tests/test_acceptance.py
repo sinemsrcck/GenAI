@@ -22,15 +22,6 @@ from evaluation.acceptance import (
 HAS_PLAYWRIGHT = importlib.util.find_spec("playwright") is not None
 
 
-def _runner_counts_all_matches():
-    """testing/runner.py's assert_count currently counts ``locator.first`` (at most 1 match)."""
-    from testing.runner import TestRunner
-    files = [{"path": "index.html", "content": '<p data-testid="x">a</p><p data-testid="x">b</p>'}]
-    case = {"id": "probe", "criterion_id": "p", "description": "probe",
-            "steps": [{"op": "assert_count", "test_id": "x", "equals": 2}]}
-    return TestRunner(action_timeout_ms=500).run(files, [case])["passed"]
-
-
 class TestTaskDefinitions(unittest.TestCase):
     def test_three_tasks(self):
         self.assertEqual(list_tasks(), ["tip_calculator", "todo", "word_counter"])
@@ -81,17 +72,12 @@ class TestTaskDefinitions(unittest.TestCase):
 class TestReferenceApps(unittest.TestCase):
     """REAL BROWSER: every reference app must pass every case of its task."""
 
-    @classmethod
-    def setUpClass(cls):
-        cls.runner_counts_all = _runner_counts_all_matches()
-
     def assert_reference_passes(self, task_id):
         result = run_acceptance(task_id, load_app(REFERENCE_DIR / task_id))
-        failed = [c for c in result["test_report"]["cases"] if c["status"] == "failed"]
-        if not self.runner_counts_all:
-            # Known runner issue: assert_count with equals >= 2 can never pass yet.
-            failed = [c for c in failed if "matching element(s), got 1" not in c["message"]]
-        self.assertEqual(failed, [])
+        self.assertIsNone(result["error"], f"{task_id}: acceptance run failed: {result['error']}")
+        report = result["test_report"]
+        failed = [f"{c['id']}: {c['message']}" for c in report["cases"] if c["status"] == "failed"]
+        self.assertEqual(failed, [], f"{task_id}: failed cases {failed}; runner errors {report.get('errors')}")
 
     def test_todo_reference(self):
         self.assert_reference_passes("todo")
@@ -108,9 +94,12 @@ class TestReferenceApps(unittest.TestCase):
             if f["path"] == "app.js":
                 f["content"] = f["content"].replace("trimmed.split(/\\s+/)", "value.split(' ')")
         result = run_acceptance("word_counter", files)
-        self.assertFalse(result["passed"])
-        failed = {c["id"] for c in result["test_report"]["cases"] if c["status"] == "failed"}
-        self.assertIn("WC-3", failed)
+        self.assertIsNone(result["error"], f"acceptance run failed: {result['error']}")
+        report = result["test_report"]
+        self.assertFalse(result["passed"], "the broken word counter should not pass")
+        failed = {c["id"] for c in report["cases"] if c["status"] == "failed"}
+        messages = {c["id"]: c["message"] for c in report["cases"]}
+        self.assertIn("WC-3", failed, f"WC-3 should fail; cases {messages}; runner errors {report.get('errors')}")
 
 
 if __name__ == "__main__":
