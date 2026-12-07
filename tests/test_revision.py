@@ -465,6 +465,37 @@ class TestDuplicateJsonKeys(RevisionAgentTestBase):
         self.assert_rejected(raw, "duplicate key: 'y'")
 
 
+class TestInvalidJsonNumbers(RevisionAgentTestBase):
+    """NaN/Infinity constants, out-of-range floats and over-long integers become RevisionAgentError."""
+
+    def with_extra(self, literal):
+        return '{"files": [{"path": "app.js", "content": "fixed"}], "meta": {"value": %s}}' % literal
+
+    def test_valid_extra_numbers_still_accepted(self):
+        result = self.run_agent(self.with_extra("[1, -2.5, 3e10]"))
+        self.assertEqual(result["changed_paths"], ["app.js"])
+
+    def test_constants_rejected(self):
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(literal=literal):
+                self.assert_rejected(self.with_extra(literal), f"invalid constant: {literal}")
+
+    def test_float_overflow_rejected(self):
+        for literal in ("1e999", "-1e999"):
+            with self.subTest(literal=literal):
+                self.assert_rejected(self.with_extra(literal), "number out of range")
+
+    def test_overlong_integer_wrapped(self):
+        with self.assertRaises(RevisionAgentError) as ctx:
+            self.run_agent(self.with_extra("1" * 5000))
+        self.assertIn("could not be decoded", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, ValueError)
+
+    def test_no_partial_result_on_invalid_number(self):
+        self.assert_rejected(self.with_extra("NaN"), "invalid constant")
+        self.assertEqual(self.files, CURRENT_FILES)
+
+
 class TestUtf8Validation(RevisionAgentTestBase):
     """Finding 5: content and paths that cannot be encoded as UTF-8 are rejected."""
 

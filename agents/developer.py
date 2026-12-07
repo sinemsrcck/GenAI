@@ -9,6 +9,7 @@ The input/output data shapes used here are temporary, not the final shared schem
 """
 
 import json
+import math
 import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable, Optional
@@ -76,6 +77,17 @@ def _reject_duplicate_keys(pairs: list) -> dict:
     return result
 
 
+def _reject_constant(name: str):
+    raise DeveloperAgentError(f"LLM response JSON contains an invalid constant: {name}")
+
+
+def _parse_finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise DeveloperAgentError(f"LLM response JSON contains a number out of range: {text[:40]}")
+    return value
+
+
 def _expected_paths(architecture: dict) -> list:
     files = architecture.get("files") if isinstance(architecture, dict) else None
     if not isinstance(files, list) or not files:
@@ -117,9 +129,12 @@ def parse_response(raw: str, architecture: dict) -> list:
     if not isinstance(raw, str):
         raise DeveloperAgentError(f"LLM response must be a string, got {type(raw).__name__}.")
     try:
-        data = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
+        data = json.loads(raw, object_pairs_hook=_reject_duplicate_keys,
+                          parse_constant=_reject_constant, parse_float=_parse_finite_float)
     except json.JSONDecodeError as exc:
         raise DeveloperAgentError(f"LLM response is not valid JSON: {exc}") from exc
+    except ValueError as exc:  # e.g. an integer longer than Python's int digit limit
+        raise DeveloperAgentError(f"LLM response JSON could not be decoded: {exc}") from exc
     except RecursionError as exc:
         raise DeveloperAgentError("LLM response JSON is nested too deeply.") from exc
 
