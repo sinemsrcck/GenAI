@@ -223,7 +223,13 @@ class DeveloperAgent:
         try:
             return parse_response(raw, architecture)
         except DeveloperAgentError as first_error:
-            raw = self._call_llm(build_retry_prompt(prompt, first_error))
+            try:
+                raw = self._call_llm(build_retry_prompt(prompt, first_error))
+            except DeveloperAgentError as call_error:
+                # Keep both: the API error of the retry call and why the first output was rejected.
+                raise DeveloperAgentError(
+                    f"{call_error} (during the retry; first attempt: {first_error})"
+                ) from call_error.__cause__
             try:
                 return parse_response(raw, architecture)
             except DeveloperAgentError as second_error:

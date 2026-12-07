@@ -41,6 +41,10 @@ Output format:
 - The JSON object must have this shape:
 {"files": [{"path": "index.html", "content": "..."}]}
 - "files" contains one entry per file in ARCHITECTURE.files. "path" is the file path exactly as in ARCHITECTURE.files. "content" is the full file content as a string, with special characters escaped as JSON requires.
+- Inside "content", write every double quote as \" (also inside JavaScript strings, template literals and HTML attributes), every backslash as \\ and every line break as \n. Example: the JavaScript line
+  label.textContent = `Mark task "${task.text}" as done`;
+  is written inside "content" as
+  label.textContent = `Mark task \"${task.text}\" as done`;
 
 REQUIREMENTS:
 {{REQUIREMENTS}}

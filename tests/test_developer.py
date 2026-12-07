@@ -170,6 +170,15 @@ class TestPrompt(DeveloperAgentTestBase):
         self.assertIn("do not force one template on every app", self.prompt)
         self.assertIn("must be computed from the app's real state", self.prompt)
 
+    def test_json_escaping_example_in_prompt(self):
+        self.assertIn("write every double quote as \\\"", self.prompt)
+        self.assertIn("also inside JavaScript strings, template literals and HTML attributes", self.prompt)
+        source = 'label.textContent = `Mark task "${task.text}" as done`;'
+        self.assertIn("\n  " + source + "\n", self.prompt)
+        # The escaped form shown in the prompt is exactly what JSON requires for that line.
+        self.assertIn("\n  " + json.dumps(source)[1:-1] + "\n", self.prompt)
+        self.assertNotIn("{{", self.prompt)  # ${...} in the example is not taken for a placeholder
+
     def test_prompt_sent_to_llm(self):
         llm = mock.Mock(return_value=response(VALID_FILES))
         DeveloperAgent(llm).run(self.requirements, self.architecture)
@@ -529,8 +538,31 @@ class TestOutputRetry(DeveloperAgentTestBase):
         with self.assertRaises(DeveloperAgentError) as ctx:
             run()
         self.assertEqual(llm.call_count, 2)
-        self.assertEqual(str(ctx.exception), "LLM call failed: provider timeout")
+        message = str(ctx.exception)
+        self.assertTrue(message.startswith("LLM call failed: provider timeout (during the retry; first attempt: "))
+        self.assertIn("first attempt: LLM response is not valid JSON", message)
         self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
+
+    def test_provider_error_during_retry_keeps_validation_error(self):
+        # Live run case: first output had an unescaped quote, the retry call got HTTP 503.
+        broken = '{"files": [{"path": "app.js", "content": "x = `Mark task "${t}" as done`;"}]}'
+        llm, run = self.run_with(broken, RuntimeError("LLM endpoint returned HTTP 503. Attempts: 3."))
+        with self.assertRaises(DeveloperAgentError) as ctx:
+            run()
+        self.assertEqual(llm.call_count, 2)  # no third call
+        message = str(ctx.exception)
+        self.assertIn("LLM call failed: LLM endpoint returned HTTP 503. Attempts: 3.", message)
+        self.assertIn("first attempt: LLM response is not valid JSON: Expecting ',' delimiter", message)
+        self.assertNotIn("still invalid after one retry", message)
+        self.assertIsInstance(ctx.exception.__cause__, RuntimeError)
+
+    def test_unescaped_quote_is_rejected_not_repaired(self):
+        broken = response(VALID_FILES).replace("() => {}", '() => { label.textContent = `Mark "${t}"`; }', 1)
+        broken = broken.replace('\\"${t}\\"', '"${t}"')
+        llm, run = self.run_with(broken, response(VALID_FILES))
+        self.assertEqual(run(), VALID_FILES)  # the second (valid) output is used, the first is not fixed up
+        self.assertEqual(llm.call_count, 2)
+        self.assertIn("LLM response is not valid JSON", self.prompts(llm)[1])
 
     def test_invalid_input_makes_no_call(self):
         llm, _ = self.run_with(response(VALID_FILES))
