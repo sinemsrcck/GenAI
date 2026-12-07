@@ -1,7 +1,8 @@
 """Browser checks for the "Daylight" to-do example in examples/developer/todo/.
 
 REAL BROWSER, NO LLM: the before/after apps (produced by the mock flow in
-tests/test_developer_revision_flow.py) are opened in headless Chromium with Playwright.
+tests/test_developer_revision_flow.py) are served over loopback HTTP and opened in
+headless Chromium with Playwright.
 The tests check that the summary counters, progress ring and date follow the real task
 state, that the intended bugs (before) and their fixes (after) behave as reported, and
 that the layout works at 320px, 768px and 1440px. Skipped when Playwright is missing.
@@ -9,7 +10,10 @@ that the layout works at 320px, 768px and 1440px. Skipped when Playwright is mis
 
 import datetime
 import unittest
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 
 try:
     from playwright.sync_api import sync_playwright
@@ -48,22 +52,28 @@ class _BrowserBase(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls._playwright = sync_playwright().start()
-        cls.browser = cls._playwright.chromium.launch()
+        handler = partial(SimpleHTTPRequestHandler, directory=str(EXAMPLE))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        cls.addClassCleanup(server.server_close)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(thread.join)
+        cls.addClassCleanup(server.shutdown)
+        cls.base_url = f"http://127.0.0.1:{server.server_port}"
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.browser.close()
-        cls._playwright.stop()
+        cls._playwright = sync_playwright().start()
+        cls.addClassCleanup(cls._playwright.stop)
+        cls.browser = cls._playwright.chromium.launch()
+        cls.addClassCleanup(cls.browser.close)
 
     def setUp(self):
         # A fresh context per test gives each test its own empty localStorage.
         self.context = self.browser.new_context(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
+        self.addCleanup(self.context.close)
         self.page = self.context.new_page()
         self.page_errors = []
         self.page.on("pageerror", lambda exc: self.page_errors.append(str(exc)))
-        self.page.goto((EXAMPLE / self.version / "index.html").as_uri())
-        self.addCleanup(self.context.close)
+        self.page.goto(f"{self.base_url}/{self.version}/index.html")
 
     def tearDown(self):
         self.assertEqual(self.page_errors, [], "JavaScript errors on the page")
@@ -133,6 +143,28 @@ class _SharedChecks:
         self.page.keyboard.press("Tab")
         outline = self.page.get_by_test_id("add-btn").evaluate("el => getComputedStyle(el).outlineStyle")
         self.assertEqual(outline, "solid")
+
+    def saved_ids(self):
+        return self.page.evaluate("JSON.parse(localStorage.getItem('todo.tasks') || '[]').map((t) => t.id)")
+
+    def task_texts(self):
+        return self.page.locator("#todo-list li span").all_text_contents()
+
+    def test_same_millisecond_tasks_are_independent(self):
+        self.page.evaluate("Date.now = () => 1767225600000")  # every task gets the same timestamp
+        for text in ("First", "Second", "Third"):
+            self.add(text)
+        self.assertEqual(self.saved_ids(), ["1767225600000", "1767225600000-1", "1767225600000-2"])
+
+        self.item(0).get_by_role("button", name="Delete").click()
+        self.assertEqual(self.task_texts(), ["Second", "Third"])
+        self.assertEqual(self.saved_ids(), ["1767225600000-1", "1767225600000-2"])
+        self.assertEqual(self.stats(), expected_stats(2, 0))
+
+        self.item(0).get_by_role("checkbox").check()  # toggling one task leaves the other alone
+        self.assertFalse(self.item(1).get_by_role("checkbox").is_checked())
+        self.add("Fourth")  # a freed id is not reused while another task still has it
+        self.assertEqual(len(set(self.saved_ids())), 3)
 
     def check_layout(self, width):
         self.page.set_viewport_size({"width": width, "height": 900})
@@ -228,6 +260,23 @@ class TestAfterExample(_SharedChecks, _BrowserBase):
 
     def test_input_has_label(self):  # RV-2
         self.assertEqual(self.page.get_by_label("New task").get_attribute("data-testid"), "todo-input")
+
+    def test_legacy_saved_tasks_with_duplicate_ids(self):
+        # Data saved by the earlier Date.now()-only version: two tasks with the same id.
+        self.page.evaluate("""localStorage.setItem('todo.tasks', JSON.stringify([
+            {id: '1700000000000', text: 'Legacy A', completed: true},
+            {id: '1700000000000', text: 'Legacy B', completed: false},
+        ]))""")
+        self.page.reload()
+        self.assertEqual(self.task_texts(), ["Legacy A", "Legacy B"])
+        self.assertEqual(self.stats(), expected_stats(2, 1))
+
+        self.item(0).get_by_role("button", name="Delete").click()
+        self.assertEqual(self.task_texts(), ["Legacy B"])
+        self.assertEqual(self.saved_ids(), ["1700000000000"])
+        self.page.evaluate("Date.now = () => 1700000000000")
+        self.add("New")
+        self.assertEqual(self.saved_ids(), ["1700000000000", "1700000000000-1"])
 
 
 if __name__ == "__main__":

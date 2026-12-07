@@ -232,9 +232,9 @@ class TestQAIntegration(unittest.TestCase):
 
         files = validate_output("files", self.read_app(self.TODO_BEFORE))
         test_report = validate_output("test_report", TestRunner().run(files, self.cases))
-        self.assertFalse(test_report["passed"])
+        self.assertFalse(test_report["passed"], test_report["errors"])
         failing = {c["id"] for c in test_report["cases"] if c["status"] == "failed"}
-        self.assertEqual(failing, {"TC-2", "TC-4", "TC-5"})
+        self.assertEqual(failing, {"TC-2", "TC-4", "TC-5"}, test_report["errors"])
 
         review_report = validate_output(
             "review_report", load_json(self.POLICY_FIXTURES / "review_report_rejected.json")
@@ -252,7 +252,7 @@ class TestQAIntegration(unittest.TestCase):
 
         files = validate_output("files", self.read_app(TODO_AFTER))
         test_report = validate_output("test_report", TestRunner().run(files, self.cases))
-        self.assertTrue(test_report["passed"])
+        self.assertTrue(test_report["passed"], test_report["errors"])
 
         review_report = validate_output(
             "review_report", load_json(self.POLICY_FIXTURES / "review_report_approved.json")
@@ -343,9 +343,232 @@ class TestReviewIntegration(unittest.TestCase):
         self.assertEqual(validate_output("test_cases", {"cases": cases}), {"cases": cases})
 
 
-@unittest.skip("waiting for core/workspace.py, core/export.py and agents/documentation.py")
+
+
 class TestWorkspaceExportIntegration(unittest.TestCase):
-    """Elifnaz: core/workspace.py, core/export.py, agents/documentation.py, app.py, ui/components.py."""
+    """Elifnaz: Documentation -> Workspace -> ZIP integration."""
+
+    def test_documentation_workspace_zip_flow(self):
+        import io
+        import tempfile
+        from zipfile import ZipFile
+
+        from agents.documentation import create_documentation_hook
+        from core.export import create_zip
+        from core.workspace import save_files
+
+        # Mock LLM: no real API call.
+        readme = "# Test Website\n\n## Overview\nA simple website."
+
+        fake_llm = mock.Mock(
+            return_value=json.dumps({
+                "path": "README.md",
+                "content": readme,
+            })
+        )
+
+        documentation = create_documentation_hook(fake_llm)
+
+        requirements = {"description": "Create a simple website"}
+        architecture = {"files": [{"path": "index.html"}]}
+        files = [
+            {
+                "path": "index.html",
+                "content": "<h1>Hello DevCrew AI</h1>",
+            },
+            {
+                "path": "style.css",
+                "content": "body { color: blue; }",
+            },
+        ]
+
+        # 1. Generate README text.
+        readme_content = documentation(
+            requirements,
+            architecture,
+            files,
+        )
+
+        self.assertEqual(readme_content, readme)
+        self.assertEqual(fake_llm.call_count, 1)
+
+        # 2. Save generated files and README.
+        files.append({
+            "path": "README.md",
+            "content": readme_content,
+        })
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            saved_paths = save_files(files, temp_dir)
+
+            self.assertEqual(len(saved_paths), 3)
+
+
+
+            self.assertEqual(
+                (Path(temp_dir) / "README.md").read_text(
+                    encoding="utf-8"
+                ),
+                readme,
+            )
+
+
+
+            # 3. Create ZIP from the workspace.
+            zip_data = create_zip(temp_dir)
+
+            self.assertIsInstance(zip_data, bytes)
+
+            # 4. Inspect the ZIP contents.
+            with ZipFile(io.BytesIO(zip_data)) as archive:
+                self.assertEqual(
+                    set(archive.namelist()),
+                    {"index.html", "style.css", "README.md"},
+                )
+
+
+                self.assertEqual(
+                    archive.read("README.md")
+                    .decode("utf-8")
+                    .replace("\r\n", "\n"),
+                    readme,
+                )
+
+
+                self.assertEqual(
+                    archive.read("index.html").decode("utf-8"),
+                    "<h1>Hello DevCrew AI</h1>",
+                )
+
+    def test_workspace_rejects_path_traversal(self):
+        import tempfile
+        from core.workspace import save_files
+
+        malicious_files = [
+            {
+                "path": "../secret.txt",
+                "content": "This must not be saved.",
+            }
+        ]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with self.assertRaises(ValueError):
+                save_files(malicious_files, temp_dir)
+
+            outside_file = Path(temp_dir).parent / "secret.txt"
+            self.assertFalse(outside_file.exists())
+
+    def test_zip_export_rejects_missing_workspace(self):
+        import tempfile
+        from core.export import create_zip
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            missing_workspace = Path(temp_dir) / "not_existing"
+
+            with self.assertRaises((ValueError, FileNotFoundError)):
+                create_zip(missing_workspace)
+
+    def test_zip_export_empty_workspace(self):
+        import io
+        import tempfile
+        from zipfile import ZipFile
+
+        from core.export import create_zip
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            zip_data = create_zip(temp_dir)
+
+            self.assertIsInstance(zip_data, bytes)
+
+            with ZipFile(io.BytesIO(zip_data)) as archive:
+                self.assertEqual(archive.namelist(), [])
+
+    def test_workspace_rejects_invalid_file_data(self):
+        import tempfile
+        from core.workspace import save_files
+
+        invalid_files = [
+            {
+                "path": "index.html",
+                "content": 12345,
+            }
+        ]
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with self.assertRaises(ValueError):
+                save_files(invalid_files, temp_dir)
+
+            self.assertFalse(
+                (Path(temp_dir) / "index.html").exists()
+            )
+
+    def test_zip_export_rejects_symlink(self):
+        import tempfile
+        from core.export import create_zip
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            workspace = root / "workspace"
+            workspace.mkdir()
+
+            outside_file = root / "secret.txt"
+            outside_file.write_text("PRIVATE DATA", encoding="utf-8")
+
+            link = workspace / "secret.txt"
+
+            try:
+                link.symlink_to(outside_file)
+            except (OSError, NotImplementedError) as exc:
+                self.skipTest(f"Symlink creation unavailable: {exc}")
+
+            with self.assertRaises(ValueError):
+                create_zip(workspace)
+
+    def test_zip_export_rejects_windows_junction(self):
+        import os
+        import subprocess
+        import tempfile
+
+        from core.export import create_zip
+
+        if os.name != "nt":
+            self.skipTest("Windows-only junction test")
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+
+            workspace = root / "workspace"
+            workspace.mkdir()
+
+            outside = root / "outside"
+            outside.mkdir()
+
+            (outside / "secret.txt").write_text(
+                "PRIVATE DATA",
+                encoding="utf-8",
+            )
+
+            junction = workspace / "linked_folder"
+
+            subprocess.run(
+                ["cmd", "/c", "mklink", "/J",
+                 str(junction), str(outside)],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+            try:
+                with self.assertRaises(ValueError):
+                    create_zip(workspace)
+            finally:
+                junction.rmdir()
+
+
+
+
+
+
 
 
 # --- Zehra: Architect ----------------------------------------------------------

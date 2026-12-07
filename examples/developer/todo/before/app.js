@@ -8,8 +8,19 @@ function saveTasks() {
   localStorage.setItem('todo.tasks', JSON.stringify(tasks));
 }
 
+// Date.now() alone repeats when two tasks are added in the same millisecond.
+// Ids stay strings, so tasks saved by earlier versions still load.
+function createTaskId() {
+  const base = Date.now().toString();
+  let id = base;
+  for (let n = 1; tasks.some((t) => t.id === id); n += 1) {
+    id = base + '-' + n;
+  }
+  return id;
+}
+
 function addTask(text) {
-  tasks.push({ id: Date.now().toString(), text: text, completed: false });
+  tasks.push({ id: createTaskId(), text: text, completed: false });
   saveTasks();
   renderTasks();
 }
@@ -54,12 +65,14 @@ function renderTasks() {
     });
 
     const span = document.createElement('span');
+    span.setAttribute('data-testid', 'todo-text');
     span.innerHTML = task.text;
 
     const del = document.createElement('button');
     del.textContent = 'Delete';
     del.addEventListener('click', () => {
-      tasks = tasks.filter((t) => t.id !== task.id);
+      // Remove this task object only, even if older saved data has duplicate ids.
+      tasks = tasks.filter((t) => t !== task);
       saveTasks();
       renderTasks();
     });

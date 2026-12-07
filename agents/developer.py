@@ -5,10 +5,15 @@ Temporary LLM contract (until the shared LLM client is ready):
     It sends the full prompt as one string and expects the raw model text back.
     Any exception raised by the callable is wrapped in DeveloperAgentError.
 
+Output retry: if the first LLM output fails validation (invalid JSON, missing or extra
+files, unsafe paths, empty content, ...), the agent asks the model once more, quoting the
+validation error. A failed LLM call (connection, quota, provider error) is not retried here.
+
 The input/output data shapes used here are temporary, not the final shared schema.
 """
 
 import json
+import math
 import re
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Callable, Optional
@@ -76,6 +81,17 @@ def _reject_duplicate_keys(pairs: list) -> dict:
     return result
 
 
+def _reject_constant(name: str):
+    raise DeveloperAgentError(f"LLM response JSON contains an invalid constant: {name}")
+
+
+def _parse_finite_float(text: str) -> float:
+    value = float(text)
+    if not math.isfinite(value):
+        raise DeveloperAgentError(f"LLM response JSON contains a number out of range: {text[:40]}")
+    return value
+
+
 def _expected_paths(architecture: dict) -> list:
     files = architecture.get("files") if isinstance(architecture, dict) else None
     if not isinstance(files, list) or not files:
@@ -117,9 +133,12 @@ def parse_response(raw: str, architecture: dict) -> list:
     if not isinstance(raw, str):
         raise DeveloperAgentError(f"LLM response must be a string, got {type(raw).__name__}.")
     try:
-        data = json.loads(raw, object_pairs_hook=_reject_duplicate_keys)
+        data = json.loads(raw, object_pairs_hook=_reject_duplicate_keys,
+                          parse_constant=_reject_constant, parse_float=_parse_finite_float)
     except json.JSONDecodeError as exc:
         raise DeveloperAgentError(f"LLM response is not valid JSON: {exc}") from exc
+    except ValueError as exc:  # e.g. an integer longer than Python's int digit limit
+        raise DeveloperAgentError(f"LLM response JSON could not be decoded: {exc}") from exc
     except RecursionError as exc:
         raise DeveloperAgentError("LLM response JSON is nested too deeply.") from exc
 
@@ -161,16 +180,62 @@ def parse_response(raw: str, architecture: dict) -> list:
     return result
 
 
+_MAX_ERROR_CHARS = 500
+
+RETRY_INSTRUCTIONS = """
+
+YOUR PREVIOUS RESPONSE WAS REJECTED:
+{error}
+
+Answer again from the start. Return the complete result as one valid JSON object of the form
+{{"files": [{{"path": "...", "content": "..."}}]}} with one entry for every file in ARCHITECTURE.files,
+following every rule above. Do not return only the missing or corrected files, and do not add
+Markdown, code fences or explanations.
+"""
+
+
+def build_retry_prompt(prompt: str, error: Exception) -> str:
+    """The original prompt plus the validation error of the rejected output (shortened)."""
+    message = str(error)
+    if len(message) > _MAX_ERROR_CHARS:
+        message = message[:_MAX_ERROR_CHARS] + "..."
+    return prompt + RETRY_INSTRUCTIONS.format(error=message)
+
+
 class DeveloperAgent:
     def __init__(self, llm: LLMCallable, prompt_template: Optional[str] = None):
         self.llm = llm
         self.prompt_template = prompt_template
 
-    def run(self, requirements: dict, architecture: dict) -> list:
-        """Generate the app files. Returns validated files; does not write to disk."""
-        prompt = build_prompt(requirements, architecture, self.prompt_template)
+    def _call_llm(self, prompt: str) -> str:
         try:
-            raw = self.llm(prompt)
+            return self.llm(prompt)
         except Exception as exc:
             raise DeveloperAgentError(f"LLM call failed: {exc}") from exc
-        return parse_response(raw, architecture)
+
+    def run(self, requirements: dict, architecture: dict) -> list:
+        """Generate the app files. Returns validated files; does not write to disk.
+
+        Invalid output is retried once with the validation error; LLM call failures are not retried.
+        """
+        prompt = build_prompt(requirements, architecture, self.prompt_template)
+        raw = self._call_llm(prompt)
+        try:
+            return parse_response(raw, architecture)
+        except DeveloperAgentError as first_error:
+            try:
+                raw = self._call_llm(build_retry_prompt(prompt, first_error))
+            except DeveloperAgentError as call_error:
+                # Keep both: the API error of the retry call and why the first output was rejected.
+                raise DeveloperAgentError(
+                    f"{call_error} (during the retry; first attempt: {first_error})"
+                ) from call_error.__cause__
+            try:
+                return parse_response(raw, architecture)
+            except DeveloperAgentError as second_error:
+                # Keep the low-level cause (e.g. ValueError) when there is one, as before the retry existed.
+                cause = second_error.__cause__ if second_error.__cause__ is not None else second_error
+                raise DeveloperAgentError(
+                    f"LLM output was still invalid after one retry: {second_error} "
+                    f"(first attempt: {first_error})"
+                ) from cause

@@ -1,0 +1,19 @@
+system,task_id,run,passed,passed_cases,total_cases,pass_rate,criteria_met,total_criteria,seconds,llm_calls,est_tokens,error
+single,tip_calculator,1,True,7,7,1.0,6,6,4.36,1,1216,
+multi,tip_calculator,1,True,7,7,1.0,6,6,170.25,7,20636,
+single,tip_calculator,2,True,7,7,1.0,6,6,2.91,1,1360,
+multi,tip_calculator,2,False,0,7,0.0,0,6,48.04,3,6196,run_project status: failed (Developer failed.)
+single,tip_calculator,3,True,7,7,1.0,6,6,4.4,1,1214,
+multi,tip_calculator,3,False,6,7,0.8571,5,6,121.51,5,12292,
+single,todo,1,True,7,7,1.0,6,6,3.82,1,1098,
+multi,todo,1,False,0,7,0.0,0,6,3.36,1,1133,run_project status: failed (Manager failed.)
+single,todo,2,True,7,7,1.0,6,6,3.07,1,1088,
+multi,todo,2,False,0,7,0.0,0,6,80.39,3,5793,run_project status: failed (Developer failed.)
+single,todo,3,True,7,7,1.0,6,6,4.88,1,1172,
+multi,todo,3,False,0,7,0.0,0,6,19.33,3,6656,run_project status: failed (Developer failed.)
+single,word_counter,1,False,2,7,0.2857,1,5,2.48,1,732,
+multi,word_counter,1,True,7,7,1.0,5,5,348.38,6,11734,run_project status: failed (Revision failed.)
+single,word_counter,2,False,2,7,0.2857,1,5,6.97,1,727,
+multi,word_counter,2,False,0,7,0.0,0,5,303.51,2,1988,run_project status: failed (Architect failed.)
+single,word_counter,3,True,7,7,1.0,5,5,2.77,1,837,
+multi,word_counter,3,False,0,7,0.0,0,5,300.86,1,556,run_project status: failed (Manager failed.)
