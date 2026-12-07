@@ -21,7 +21,7 @@
   "design": {
     "data_model": {
       "task": {
-        "id": "string (Date.now().toString())",
+        "id": "string, unique within the list (Date.now().toString(); add a '-1', '-2', ... suffix if that id is already used)",
         "text": "string",
         "completed": "boolean"
       }

@@ -144,6 +144,28 @@ class _SharedChecks:
         outline = self.page.get_by_test_id("add-btn").evaluate("el => getComputedStyle(el).outlineStyle")
         self.assertEqual(outline, "solid")
 
+    def saved_ids(self):
+        return self.page.evaluate("JSON.parse(localStorage.getItem('todo.tasks') || '[]').map((t) => t.id)")
+
+    def task_texts(self):
+        return self.page.locator("#todo-list li span").all_text_contents()
+
+    def test_same_millisecond_tasks_are_independent(self):
+        self.page.evaluate("Date.now = () => 1767225600000")  # every task gets the same timestamp
+        for text in ("First", "Second", "Third"):
+            self.add(text)
+        self.assertEqual(self.saved_ids(), ["1767225600000", "1767225600000-1", "1767225600000-2"])
+
+        self.item(0).get_by_role("button", name="Delete").click()
+        self.assertEqual(self.task_texts(), ["Second", "Third"])
+        self.assertEqual(self.saved_ids(), ["1767225600000-1", "1767225600000-2"])
+        self.assertEqual(self.stats(), expected_stats(2, 0))
+
+        self.item(0).get_by_role("checkbox").check()  # toggling one task leaves the other alone
+        self.assertFalse(self.item(1).get_by_role("checkbox").is_checked())
+        self.add("Fourth")  # a freed id is not reused while another task still has it
+        self.assertEqual(len(set(self.saved_ids())), 3)
+
     def check_layout(self, width):
         self.page.set_viewport_size({"width": width, "height": 900})
         self.add("A very long task name that should wrap nicely instead of pushing the layout sideways " * 2)
@@ -238,6 +260,23 @@ class TestAfterExample(_SharedChecks, _BrowserBase):
 
     def test_input_has_label(self):  # RV-2
         self.assertEqual(self.page.get_by_label("New task").get_attribute("data-testid"), "todo-input")
+
+    def test_legacy_saved_tasks_with_duplicate_ids(self):
+        # Data saved by the earlier Date.now()-only version: two tasks with the same id.
+        self.page.evaluate("""localStorage.setItem('todo.tasks', JSON.stringify([
+            {id: '1700000000000', text: 'Legacy A', completed: true},
+            {id: '1700000000000', text: 'Legacy B', completed: false},
+        ]))""")
+        self.page.reload()
+        self.assertEqual(self.task_texts(), ["Legacy A", "Legacy B"])
+        self.assertEqual(self.stats(), expected_stats(2, 1))
+
+        self.item(0).get_by_role("button", name="Delete").click()
+        self.assertEqual(self.task_texts(), ["Legacy B"])
+        self.assertEqual(self.saved_ids(), ["1700000000000"])
+        self.page.evaluate("Date.now = () => 1700000000000")
+        self.add("New")
+        self.assertEqual(self.saved_ids(), ["1700000000000", "1700000000000-1"])
 
 
 if __name__ == "__main__":

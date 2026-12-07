@@ -8,7 +8,7 @@ Rules:
 3. Create exactly the files listed in ARCHITECTURE.files, with exactly the same paths. Do not add, rename or skip files.
 4. Satisfy every acceptance criterion in REQUIREMENTS.acceptance_criteria.
 5. Add every data-testid value listed in REQUIRED TEST IDS to the matching element, using the attribute data-testid="<value>". This includes elements created dynamically by JavaScript. If a row and its text have separate test IDs, put the text ID on the element containing only that text. Use the values exactly as given, including on every instance of a repeated element.
-6. Link the files correctly: index.html must load the CSS file with <link rel="stylesheet" href="..."> and the JavaScript file with <script src="..."></script>, using the relative paths from ARCHITECTURE.files.
+6. Link the files correctly. If ARCHITECTURE.files contains separate CSS or JavaScript files, the HTML page must load each of them: CSS with <link rel="stylesheet" href="..."> and JavaScript with <script src="..."></script>, using the relative paths from ARCHITECTURE.files. If ARCHITECTURE.files has no separate CSS or JavaScript file (for example, a single index.html), put the CSS in a <style> element and the JavaScript in a <script> element inside the HTML file. Never link to or create a file that is not in ARCHITECTURE.files.
 7. Handle user input safely. Insert user-provided text with textContent or createTextNode, never with innerHTML, outerHTML, insertAdjacentHTML or document.write.
 8. Write complete code. Do not leave TODO comments, placeholders, stubs or "..." anywhere.
 9. Follow ARCHITECTURE.design (data model, storage key, components) where it is given.

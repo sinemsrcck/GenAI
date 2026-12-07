@@ -138,6 +138,28 @@ class TestPrompt(DeveloperAgentTestBase):
     def test_no_placeholders_left(self):
         self.assertNotIn("{{", self.prompt)
 
+    def test_file_linking_rule_supports_single_file_plans(self):
+        self.assertIn("If ARCHITECTURE.files contains separate CSS or JavaScript files", self.prompt)
+        self.assertIn("put the CSS in a <style> element and the JavaScript in a <script> element", self.prompt)
+        self.assertIn("Never link to or create a file that is not in ARCHITECTURE.files.", self.prompt)
+        self.assertIn("Create exactly the files listed in ARCHITECTURE.files", self.prompt)
+        self.assertNotIn("index.html must load the CSS file", self.prompt)
+
+    def test_single_file_architecture(self):
+        architecture = dict(self.architecture, files=[{"path": "index.html", "purpose": "Whole app."}])
+        single = [{"path": "index.html", "content": "<!DOCTYPE html><html><head><style>body{margin:0}</style>"
+                                                    "</head><body><script>let tasks = [];</script></body></html>"}]
+        llm = mock.Mock(return_value=response(single))
+        self.assertEqual(DeveloperAgent(llm).run(self.requirements, architecture), single)
+        prompt = llm.call_args.args[0]
+        self.assertIn('"path": "index.html"', prompt)
+        self.assertNotIn('"path": "style.css"', prompt)
+        # Files outside the single-file plan are still rejected.
+        llm.return_value = response(single + [{"path": "style.css", "content": "body{}"}])
+        with self.assertRaises(DeveloperAgentError) as ctx:
+            DeveloperAgent(llm).run(self.requirements, architecture)
+        self.assertIn("File not in architecture plan: 'style.css'", str(ctx.exception))
+
     def test_design_guidelines_in_prompt(self):
         for color in ("#DDF3E8", "#800020", "#F5EBDD", "#C4E8D5", "#FAF1E5", "#F0E4D4", "#52705F"):
             self.assertIn(color, self.prompt)
@@ -400,6 +422,35 @@ class TestDuplicateJsonKeys(DeveloperAgentTestBase):
     def test_duplicate_key_deeply_nested(self):
         raw = '{"files": [], "meta": {"a": {"b": 1, "b": 2}}}'
         self.assert_rejected(raw, "duplicate key: 'b'")
+
+
+class TestInvalidJsonNumbers(DeveloperAgentTestBase):
+    """NaN/Infinity constants, out-of-range floats and over-long integers become DeveloperAgentError."""
+
+    def with_extra(self, literal):
+        return response(VALID_FILES)[:-1] + f', "meta": {{"value": {literal}}}}}'
+
+    def test_valid_extra_numbers_still_accepted(self):
+        self.assertEqual(self.run_agent(self.with_extra("[1, -2.5, 3e10]")), VALID_FILES)
+
+    def test_constants_rejected(self):
+        for literal in ("NaN", "Infinity", "-Infinity"):
+            with self.subTest(literal=literal):
+                self.assert_rejected(self.with_extra(literal), f"invalid constant: {literal}")
+
+    def test_float_overflow_rejected(self):
+        for literal in ("1e999", "-1e999"):
+            with self.subTest(literal=literal):
+                self.assert_rejected(self.with_extra(literal), "number out of range")
+
+    def test_overlong_integer_wrapped(self):
+        with self.assertRaises(DeveloperAgentError) as ctx:
+            self.run_agent(self.with_extra("1" * 5000))
+        self.assertIn("could not be decoded", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, ValueError)
+
+    def test_duplicate_key_check_still_runs(self):
+        self.assert_rejected(self.with_extra("1")[:-1] + ', "meta": 2}', "duplicate key: 'meta'")
 
 
 class TestUtf8Validation(DeveloperAgentTestBase):
