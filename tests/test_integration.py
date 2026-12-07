@@ -232,9 +232,9 @@ class TestQAIntegration(unittest.TestCase):
 
         files = validate_output("files", self.read_app(self.TODO_BEFORE))
         test_report = validate_output("test_report", TestRunner().run(files, self.cases))
-        self.assertFalse(test_report["passed"])
+        self.assertFalse(test_report["passed"], test_report["errors"])
         failing = {c["id"] for c in test_report["cases"] if c["status"] == "failed"}
-        self.assertEqual(failing, {"TC-2", "TC-4", "TC-5"})
+        self.assertEqual(failing, {"TC-2", "TC-4", "TC-5"}, test_report["errors"])
 
         review_report = validate_output(
             "review_report", load_json(self.POLICY_FIXTURES / "review_report_rejected.json")
@@ -252,7 +252,7 @@ class TestQAIntegration(unittest.TestCase):
 
         files = validate_output("files", self.read_app(TODO_AFTER))
         test_report = validate_output("test_report", TestRunner().run(files, self.cases))
-        self.assertTrue(test_report["passed"])
+        self.assertTrue(test_report["passed"], test_report["errors"])
 
         review_report = validate_output(
             "review_report", load_json(self.POLICY_FIXTURES / "review_report_approved.json")

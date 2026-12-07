@@ -20,9 +20,11 @@ from testing.runner import TestRunnerError as RunnerError
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
-# A short timeout keeps the "not found" cases in these tests fast without making the
-# real, successful steps flaky.
-FAST_TIMEOUT_MS = 1000
+# Keeps the "not found" cases in these tests reasonably fast without making real,
+# successful steps flaky under load. 1000ms used to be tight enough that running the
+# whole suite (many Chromium launches back to back) occasionally tripped it on a plain
+# page.goto, even though every step passes comfortably when this file runs alone.
+FAST_TIMEOUT_MS = 2500
 
 
 def load_fixture(*parts):
@@ -60,7 +62,7 @@ class TestRunnerAgainstFixedApp(unittest.TestCase):
         cls.report = runner().run(FIXED_FILES, CASES)
 
     def test_overall_passed(self):
-        self.assertTrue(self.report["passed"])
+        self.assertTrue(self.report["passed"], self.report["errors"])
 
     def test_no_errors(self):
         self.assertEqual(self.report["errors"], [])
@@ -68,7 +70,7 @@ class TestRunnerAgainstFixedApp(unittest.TestCase):
     def test_every_case_passed(self):
         for case in self.report["cases"]:
             with self.subTest(case=case["id"]):
-                self.assertEqual(case["status"], "passed")
+                self.assertEqual(case["status"], "passed", case["message"])
                 self.assertEqual(case["message"], "")
 
     def test_all_criteria_represented(self):
@@ -84,20 +86,23 @@ class TestRunnerAgainstBuggyApp(unittest.TestCase):
     def setUpClass(cls):
         cls.report = runner().run(BUGGY_FILES, CASES)
 
+    def case(self, case_id):
+        return next(c for c in self.report["cases"] if c["id"] == case_id)
+
     def status(self, case_id):
-        return next(c for c in self.report["cases"] if c["id"] == case_id)["status"]
+        return self.case(case_id)["status"]
 
     def test_overall_not_passed(self):
-        self.assertFalse(self.report["passed"])
+        self.assertFalse(self.report["passed"], self.report["errors"])
 
     def test_valid_add_and_toggle_still_pass(self):
-        self.assertEqual(self.status("TC-1"), "passed")
-        self.assertEqual(self.status("TC-3"), "passed")
+        self.assertEqual(self.status("TC-1"), "passed", self.case("TC-1")["message"])
+        self.assertEqual(self.status("TC-3"), "passed", self.case("TC-3")["message"])
 
     def test_known_bugs_detected(self):
-        self.assertEqual(self.status("TC-2"), "failed")
-        self.assertEqual(self.status("TC-4"), "failed")
-        self.assertEqual(self.status("TC-5"), "failed")
+        self.assertEqual(self.status("TC-2"), "failed", self.case("TC-2")["message"])
+        self.assertEqual(self.status("TC-4"), "failed", self.case("TC-4")["message"])
+        self.assertEqual(self.status("TC-5"), "failed", self.case("TC-5")["message"])
 
     def test_errors_reference_failing_cases(self):
         self.assertEqual({e["case_id"] for e in self.report["errors"]}, {"TC-2", "TC-4", "TC-5"})
@@ -178,14 +183,14 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
             {"op": "fill", "test_id": "name-input", "value": "hello"},
             {"op": "press", "test_id": "name-input", "key": "Enter"},
         ])
-        self.assertTrue(report["passed"])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
 
     def test_click_updates_output_text(self):
         report = self.run_case([
             {"op": "click", "test_id": "submit-btn"},
             {"op": "assert_text", "test_id": "output", "equals": "clicked"},
         ])
-        self.assertTrue(report["passed"])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
 
     def test_check_and_uncheck(self):
         report = self.run_case([
@@ -194,14 +199,14 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
             {"op": "uncheck", "test_id": "agree-checkbox"},
             {"op": "assert_checked", "test_id": "agree-checkbox", "checked": False},
         ])
-        self.assertTrue(report["passed"])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
 
     def test_visible_and_hidden(self):
         report = self.run_case([
             {"op": "assert_visible", "test_id": "visible-box"},
             {"op": "assert_hidden", "test_id": "hidden-box"},
         ])
-        self.assertTrue(report["passed"])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
 
     def test_wrong_assertion_fails_with_clear_message(self):
         report = self.run_case([{"op": "assert_visible", "test_id": "hidden-box"}])
@@ -215,7 +220,7 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
             {"op": "reload"},
             {"op": "assert_text", "test_id": "output", "equals": "idle"},
         ])
-        self.assertTrue(report["passed"])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
 
     def test_unknown_test_id_fails_the_case_not_the_suite(self):
         report = self.run_case([{"op": "click", "test_id": "does-not-exist"}])
