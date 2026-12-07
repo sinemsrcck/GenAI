@@ -431,10 +431,10 @@ class TestEndToEnd(unittest.TestCase):
         self.task = load_json(TODO_TASK)
         self.request = self.task["request"]
 
-    def run_pipeline(self, llm):
+    def run_pipeline(self, llm, **kwargs):
         """The only place that calls run_project; change here if Ceren's signature differs."""
         from core.orchestrator import run_project
-        return run_project(self.request, llm=llm)
+        return run_project(self.request, llm=llm, **kwargs)
 
     def fake_llm(self, prompt):
         for phrase, response in self.ROUTES:
@@ -466,11 +466,43 @@ class TestEndToEnd(unittest.TestCase):
         if llm.__name__.startswith("get_"):
             llm = llm()
 
-        final = self.run_pipeline(llm)
+        # Real calls take ~40 s each, so the default 300 s budget is too short.
+        final = self.run_pipeline(llm, timeout_seconds=900)
+
+        # Save before any assertion so a failed run can be inspected without rerunning.
+        # e2e_output/ is listed in .git/info/exclude.
+        out_dir = ROOT / "e2e_output"
+        out_dir.mkdir(exist_ok=True)
+        (out_dir / "final_result_real.json").write_text(
+            json.dumps(final, indent=2, ensure_ascii=False), encoding="utf-8")
+
+        print("\n[e2e real] logs:")
+        for line in final.get("logs", []):
+            print(f"  {line}")
+        reports = final.get("reports", {})
+        test_report = reports.get("test_report")
+        if test_report is not None:
+            print(f"[e2e real] test_report.passed={test_report.get('passed')}")
+            for case in test_report.get("cases", []):
+                if case.get("status") != "passed":
+                    print(f"  {case.get('status')} {case.get('id')}: {case.get('message', '')}")
+        review_report = reports.get("review_report")
+        if review_report is not None:
+            severities = [issue.get("severity") for issue in review_report.get("issues", [])]
+            print(f"[e2e real] review_report.approved={review_report.get('approved')} severities={severities}")
+        decision = reports.get("revision_decision")
+        if decision is not None:
+            print(f"[e2e real] revision_decision.reason={decision.get('reason')}")
+        print(f"[e2e real] report keys={sorted(reports)}")
+
         self.assertEqual(validate_output("final_result", final), final)
+        if not final["files"]:
+            self.fail(f"Pipeline produced no files (status={final['status']}); see logs above.")
 
         from testing.runner import TestRunner
         report = TestRunner().run(final["files"], self.task["cases"])
+        (out_dir / "acceptance_report_real.json").write_text(
+            json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
         passed = sum(c["status"] == "passed" for c in report["cases"])
         print(f"\n[e2e real] status={final['status']} acceptance={passed}/{len(report['cases'])} "
               f"revisions={final['revisions']}")
