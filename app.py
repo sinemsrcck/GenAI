@@ -124,6 +124,20 @@ if generate_button:
 
             status = result["status"]
 
+            reports = result.get("reports") or {}
+
+            if "requirements" in reports:
+                with st.expander("Manager — Requirements"):
+                    st.json(reports["requirements"])
+
+            if "architecture" in reports:
+                with st.expander("Architect — Architecture"):
+                    st.json(reports["architecture"])
+
+            if "test_cases" in reports:
+                with st.expander("QA — Test Cases"):
+                    st.json(reports["test_cases"])
+
             if status == "success":
                 workspace = Path("generated_projects") / uuid4().hex
 
