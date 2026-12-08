@@ -360,6 +360,7 @@ svg {
 #todo-input {
   flex: 1;
   min-width: 0;
+  width: 100%;
   padding: 0.85rem 1.1rem;
   font: inherit;
   color: inherit;
