@@ -9,3 +9,5 @@ evaluation/runs/
 .env
 .env.*
 !.env.example
+generated_projects/
+readme_live_manual.py
