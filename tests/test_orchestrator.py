@@ -156,7 +156,7 @@ def test_llm_error_from_real_manager_is_safe(monkeypatch):
     assert result["status"] == "failed"
     assert result["files"] == []
     assert result["revisions"] == 0
-    assert "Manager failed." in result["logs"]
+    assert "Manager failed. The stage could not complete successfully." in result["logs"]
     assert "provider secret" not in json.dumps(result)
     llm.assert_called_once()
     runner.assert_not_called()
@@ -203,7 +203,7 @@ def test_invalid_revision_output_preserves_completed_files(monkeypatch):
     assert result["status"] == "failed"
     assert result["files"] == app(0)
     assert result["revisions"] == 0
-    assert "Revision failed output validation." in result["logs"]
+    assert "Revision failed. The output did not match the expected schema." in result["logs"]
 
 
 def test_missing_documentation_keeps_core_success(monkeypatch):
@@ -283,3 +283,73 @@ def test_llm_retry_budget_stops_project_through_agent(monkeypatch, pass_wrapper)
     opener.open.assert_called_once()
     assert opener.open.call_args.kwargs["timeout"] == 2.0
     sleep.assert_not_called()
+
+
+def test_wrapped_llm_error_has_safe_category(monkeypatch):
+    from core import llm as client
+
+    events = []
+    llm = Mock(side_effect=client.LLMConfigurationError("private key from provider"))
+    result = orchestrator.run_project(REQUEST, llm=llm, on_event=events.append)
+
+    error = next(event for event in events if event["stage"] == "Manager" and event["event"] == "error")
+    assert error["category"] == "llm_configuration"
+    assert error["detail"] == "Check the language model configuration."
+    assert error["message"] in result["logs"]
+    assert "private key from provider" not in json.dumps([result["logs"], events])
+
+
+def test_revision_reasons_keep_history_without_model_ids(monkeypatch):
+    calls = mock_pipeline(monkeypatch, qa=(False, False, True))
+    report = make_test_report(False)
+    report["cases"][0]["id"] = "private-case-identifier"
+    calls.TestRunner.side_effect = [report, report, make_test_report(True)]
+    calls.ReviewerAgent.side_effect = [
+        {"approved": False, "issues": [{
+            "id": "private-review-identifier", "severity": "high", "category": "quality",
+            "file": "index.html", "description": "private model output", "suggestion": "Fix",
+        }]},
+        {"approved": True, "issues": []},
+        {"approved": True, "issues": []},
+    ]
+    events = []
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    reasons = [e for e in events if e["event"] == "decision"]
+    assert [(e["revisions"], e["retry"], e["reason"]) for e in reasons] == [
+        (0, True, "Retry: 1 failing test case(s); review not approved (1 reported issue(s))."),
+        (1, True, "Retry: 1 failing test case(s)."),
+        (2, False, "Stop: tests passed and review approved."),
+    ]
+    assert all(e["reason"] in result["logs"] for e in reasons)
+    assert "private-" not in json.dumps([result["logs"], events])
+    assert "private model output" not in json.dumps([result["logs"], events])
+    assert result["reports"]["revision_decision"]["reason"] == reasons[-1]["reason"]
+
+
+def test_llm_retry_reaches_project_callback(monkeypatch):
+    from urllib.error import HTTPError
+
+    from core import llm as client
+
+    monkeypatch.setenv("LLM_API_URL", "https://example.invalid/v1/chat/completions")
+    monkeypatch.setenv("LLM_MODEL", "fake-model")
+    monkeypatch.setenv("LLM_API_KEY", "fake-key")
+    monkeypatch.setenv("LLM_MAX_RETRIES", "1")
+    monkeypatch.setattr(client.time, "sleep", Mock())
+    opener = Mock()
+    opener.open.side_effect = [
+        HTTPError("https://example.invalid", 503, "upstream secret", {}, None),
+        HTTPError("https://example.invalid", 401, "upstream secret", {}, None),
+    ]
+    monkeypatch.setattr(client, "build_opener", lambda _: opener)
+    events = []
+
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    retry = next(event for event in events if event["event"] == "retry")
+    assert retry["stage"] == "Manager"
+    assert retry["attempt"] == 2 and retry["wait_seconds"] == 0.5
+    assert retry["reason"] == "LLM endpoint returned HTTP 503."
+    assert retry["message"] in result["logs"]
+    assert "upstream secret" not in json.dumps([result["logs"], events])

@@ -3,6 +3,7 @@
 import errno
 import http.client
 import json
+import logging
 import os
 import re
 import time
@@ -10,10 +11,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from threading import TIMEOUT_MAX
-from typing import Iterator
+from typing import Callable, Iterator
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+
+_logger = logging.getLogger(__name__)
 
 
 class LLMError(Exception):
@@ -32,15 +36,18 @@ class LLMRequestError(LLMError):
 class _Budget:
     deadline: float
     blocked: bool = False
+    on_retry: Callable[[str, int, float], None] | None = None
 
 
 _budget: ContextVar[_Budget | None] = ContextVar("llm_budget", default=None)
 
 
 @contextmanager
-def project_budget(deadline: float) -> Iterator[_Budget]:
+def project_budget(
+    deadline: float, *, on_retry: Callable[[str, int, float], None] | None = None
+) -> Iterator[_Budget]:
     """Share a monotonic deadline with LLM calls made during one project stage."""
-    budget = _Budget(deadline)
+    budget = _Budget(deadline, on_retry=on_retry)
     token = _budget.set(budget)
     try:
         yield budget
@@ -307,5 +314,11 @@ def llm(prompt: str) -> str:
             raise LLMRequestError(f"{message} Attempts: {attempt + 1}.")
         # Rate limits (429) usually say how long to wait; honour it up to a minute.
         delay = retry_after if retry_after is not None else min(0.5 * 2**attempt, 4.0)
+        _remaining_time(delay)
+        next_attempt = attempt + 2
+        _logger.info("LLM retry: %s Attempt %d, waiting %g seconds.", message, next_attempt, delay)
+        budget = _budget.get()
+        if budget is not None and budget.on_retry is not None:
+            budget.on_retry(message, next_attempt, delay)
         _remaining_time(delay)
         time.sleep(delay)

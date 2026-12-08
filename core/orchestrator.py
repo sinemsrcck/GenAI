@@ -24,6 +24,44 @@ class _StopProject(Exception):
     """A time budget or revision limit stopped the pipeline."""
 
 
+def _safe_stage_error(stage: str, exc: Exception) -> tuple[str, str]:
+    """Classify trusted exception types without reporting exception messages."""
+    current = exc
+    seen = set()
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, shared_llm.LLMConfigurationError):
+            return "llm_configuration", "Check the language model configuration."
+        if isinstance(current, shared_llm.LLMRequestError):
+            return "llm_request", "The language model request failed or returned an unusable response."
+        if isinstance(current, SchemaValidationError):
+            return "schema_validation", "The output did not match the expected schema."
+        current = current.__cause__ or current.__context__
+    if stage == "TestRunner":
+        return "browser_execution", "Browser setup or test execution failed."
+    return "stage_failure", "The stage could not complete successfully."
+
+
+def _safe_revision_reason(decision: dict, tests: dict, review: dict, *,
+                          limit_reached: bool, budget_reached: bool) -> str:
+    """Summarize the policy inputs without revealing model-authored IDs."""
+    if decision["retry"]:
+        failed = sum(case["status"] == "failed" for case in tests["cases"])
+        reasons = []
+        if not tests["passed"]:
+            reasons.append(f"{failed} failing test case(s)" if failed else "test report did not pass")
+        if not review["approved"]:
+            reasons.append(f"review not approved ({len(review['issues'])} reported issue(s))")
+        return "Retry: " + ("; ".join(reasons) or "policy requested a revision") + "."
+    if tests["passed"] and review["approved"]:
+        return "Stop: tests passed and review approved."
+    if budget_reached:
+        return "Stop: project time budget reached."
+    if limit_reached:
+        return "Stop: revision limit reached."
+    return "Stop: policy declined another revision."
+
+
 def run_project(
     request: str,
     llm: LLMCallable | None = None,
@@ -74,19 +112,22 @@ def run_project(
         nonlocal revisions
         check_time()
         emit(name, "started", f"{name} started.")
-        with shared_llm.project_budget(deadline) as budget:
+        def on_retry(reason: str, attempt: int, wait_seconds: float) -> None:
+            emit(name, "retry", f"{name} LLM retry: {reason} Attempt {attempt}, waiting {wait_seconds:g} seconds.",
+                 reason=reason, attempt=attempt, wait_seconds=wait_seconds)
+
+        with shared_llm.project_budget(deadline, on_retry=on_retry) as budget:
             try:
                 output = operation(*args)
                 if schema is not None:
                     output = validate_output(schema, output)
             except Exception as exc:
                 if budget.blocked or time.monotonic() >= deadline:
-                    emit(name, "error", f"{name} stopped at the project time budget.")
+                    emit(name, "error", f"{name} stopped at the project time budget.",
+                         category="time_budget", detail="The stage exhausted its available time.")
                     raise _StopProject("Project time budget reached.") from None
-                if isinstance(exc, SchemaValidationError):
-                    emit(name, "error", f"{name} failed output validation.")
-                else:
-                    emit(name, "error", f"{name} failed.")
+                category, detail = _safe_stage_error(name, exc)
+                emit(name, "error", f"{name} failed. {detail}", category=category, detail=detail)
                 raise
 
         if name == "Revision":
@@ -155,7 +196,13 @@ def run_project(
                 ),
                 schema="revision_decision",
             )
-            reports["revision_decision"] = decision
+            reason = _safe_revision_reason(
+                decision, test_report, review_report,
+                limit_reached=revisions >= DEFAULT_MAX_REVISIONS,
+                budget_reached=time.monotonic() >= deadline,
+            )
+            reports["revision_decision"] = {"retry": decision["retry"], "reason": reason}
+            emit("RevisionPolicy", "decision", reason, retry=decision["retry"], reason=reason)
             check_time()
             if not decision["retry"]:
                 if test_report["passed"] and review_report["approved"]:
