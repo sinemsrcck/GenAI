@@ -17,6 +17,7 @@
     "Reviewer completed.",
     "RevisionPolicy started.",
     "RevisionPolicy completed.",
+    "Retry: 1 failing test case(s).",
     "Revision started.",
     "Revision completed.",
     "TestRunner started.",
@@ -25,6 +26,7 @@
     "Reviewer completed.",
     "RevisionPolicy started.",
     "RevisionPolicy completed.",
+    "Stop: tests passed and review approved.",
     "Documentation started.",
     "Documentation completed.",
     "Project finished with status success."

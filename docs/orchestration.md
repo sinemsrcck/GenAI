@@ -94,7 +94,12 @@ the count before that pass and completion carries the incremented count.
 Stages emit `started`, followed by `completed` or `error`. A skipped Documentation
 stage emits `skipped`; a project stop emits `stopped` before `finished`. Callback
 exceptions disable subsequent callback delivery and add a generic log entry.
-Messages are fixed strings and do not include prompts or raw provider errors.
+Error events include a safe `category` and `detail`. `RevisionPolicy` emits a
+`decision` event with `retry` and a safe `reason` for each round. The reason also
+appears in the project logs. LLM `retry` events include `reason`, the next
+`attempt` number (one-based), and `wait_seconds`. Retry details are also available
+through Python logging at INFO level on `core.llm`. These messages omit prompts,
+provider error bodies, and model-authored identifiers.
 The final result keeps `logs` as a list of strings.
 
 ## Documentation and product delivery

@@ -17,6 +17,7 @@
     "Reviewer completed.",
     "RevisionPolicy started.",
     "RevisionPolicy completed.",
+    "Retry: 1 failing test case(s); review not approved (0 reported issue(s)).",
     "Revision started.",
     "Revision completed.",
     "TestRunner started.",
@@ -25,6 +26,7 @@
     "Reviewer completed.",
     "RevisionPolicy started.",
     "RevisionPolicy completed.",
+    "Retry: 1 failing test case(s); review not approved (0 reported issue(s)).",
     "Revision started.",
     "Revision completed.",
     "TestRunner started.",
@@ -33,6 +35,7 @@
     "Reviewer completed.",
     "RevisionPolicy started.",
     "RevisionPolicy completed.",
+    "Stop: revision limit reached.",
     "Revision limit reached.",
     "Project finished with status stopped."
   ]

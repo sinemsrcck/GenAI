@@ -250,7 +250,7 @@ def test_oversized_backoff_does_not_sleep_or_retry(monkeypatch, transport):
 def test_rechecks_budget_after_sleep_before_retry(monkeypatch, transport):
     opener, _, sleep = transport
     opener.open.side_effect = http_error(503)
-    clock = Mock(side_effect=[10.0, 10.0, 10.0, 12.0])
+    clock = Mock(side_effect=[10.0, 10.0, 10.0, 10.0, 12.0])
     monkeypatch.setattr(client.time, "monotonic", clock)
 
     with client.project_budget(12.0), pytest.raises(client.LLMRequestError, match="time budget"):
@@ -258,3 +258,20 @@ def test_rechecks_budget_after_sleep_before_retry(monkeypatch, transport):
 
     opener.open.assert_called_once()
     sleep.assert_called_once_with(0.5)
+
+
+def test_retry_log_uses_safe_reason_and_next_attempt(transport, caplog):
+    opener, _, sleep = transport
+    body = b'{"error":{"message":"private prompt and fake-key"}}'
+    opener.open.side_effect = [
+        http_error(429, headers={"Retry-After": "2"}, body=body),
+        text_response(),
+    ]
+
+    with caplog.at_level("INFO", logger="core.llm"):
+        assert client.llm("private prompt") == "model reply"
+
+    assert caplog.messages == [
+        "LLM retry: LLM endpoint returned HTTP 429. Rate limit exceeded. Attempt 2, waiting 2 seconds."
+    ]
+    sleep.assert_called_once_with(2)
