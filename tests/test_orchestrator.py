@@ -86,6 +86,9 @@ def test_pipeline(monkeypatch, qa, approved, expected_status, revisions):
     assert result["status"] == expected_status
     assert result["revisions"] == revisions
     assert result["files"] == app(revisions)
+    assert result["reports"]["requirements"] == REQUIREMENTS
+    assert result["reports"]["architecture"] == ARCHITECTURE
+    assert result["reports"]["test_cases"] == {"cases": CASES}
     assert result["reports"]["test_report"] == make_test_report(qa[-1])
     assert result["reports"]["review_report"]["approved"] is approved[-1]
     assert result["reports"]["revision_decision"]["retry"] is False
@@ -191,6 +194,7 @@ def test_time_budget_checks_between_stages(monkeypatch):
     calls.ManagerAgent.assert_called_once()
     calls.ArchitectAgent.assert_called_once()
     calls.DeveloperAgent.assert_not_called()
+    assert result["reports"] == {"requirements": REQUIREMENTS, "architecture": ARCHITECTURE}
     assert "Project time budget reached." in result["logs"]
 
 
@@ -353,3 +357,30 @@ def test_llm_retry_reaches_project_callback(monkeypatch):
     assert retry["reason"] == "LLM endpoint returned HTTP 503."
     assert retry["message"] in result["logs"]
     assert "upstream secret" not in json.dumps([result["logs"], events])
+
+
+def test_invalid_qa_output_only_keeps_validated_intermediates(monkeypatch):
+    calls = mock_pipeline(monkeypatch)
+    calls.QAAgent.return_value = [{"id": "incomplete"}]
+
+    result = orchestrator.run_project(REQUEST)
+
+    assert result["status"] == "failed"
+    assert result["reports"] == {"requirements": REQUIREMENTS, "architecture": ARCHITECTURE}
+    calls.TestRunner.assert_not_called()
+
+
+def test_failure_after_revision_clears_stale_reports_but_keeps_intermediates(monkeypatch):
+    calls = mock_pipeline(monkeypatch)
+    calls.TestRunner.side_effect = [make_test_report(False), RuntimeError("Runner unavailable")]
+
+    result = orchestrator.run_project(REQUEST)
+
+    assert result["status"] == "failed"
+    assert result["revisions"] == 1
+    assert result["files"] == app(1)
+    assert result["reports"] == {
+        "requirements": REQUIREMENTS,
+        "architecture": ARCHITECTURE,
+        "test_cases": {"cases": CASES},
+    }
