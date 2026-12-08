@@ -119,6 +119,7 @@ if generate_button:
                     llm=llm,
                     on_event=on_agent_event,
                     documentation=documentation_hook,
+                    timeout_seconds=900,
                 )
 
             status = result["status"]
