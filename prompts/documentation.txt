@@ -24,7 +24,7 @@ INSTRUCTIONS:
 6. Explain how to open and run the generated application.
 7. If the application uses only HTML, CSS, and JavaScript, explain that it can be opened in a browser without a build step.
 8. Mention external dependencies only if they are present in the generated files.
-9. Use valid Markdown formatting.
+9. Use valid Markdown formatting. In the Project Structure section, display the file tree inside a fenced text code block. Put the root directory (.) on its own line, followed by each file on a separate line. Do not combine the root directory and the first file on the same line.
 10. Do not include Markdown code fences around the entire README.
 
 OUTPUT FORMAT:
