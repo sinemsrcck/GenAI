@@ -51,13 +51,16 @@ Manager, Architect, Developer and QA run once. QA's case list is wrapped for sch
 validation, then the same cases run against each new file version. Review also runs
 against each version. The existing `decide_revision` policy receives both validated
 reports and the count of completed revisions. The count advances only after Revision
-returns a valid replacement file list. Reports describe the current file version,
-so prior reports are cleared after a revision.
+returns a valid replacement file list. The validated `requirements`, `architecture`
+and `test_cases` (as `{"cases": [...]}`) stay in `reports` once their stages complete,
+even if the project later fails or stops. On a successful revision the prior
+`test_report`, `review_report` and `revision_decision` are cleared so that only
+reports for the current file version are returned.
 
 | Status | Meaning |
 | --- | --- |
 | `success` | Browser checks passed and Reviewer approved. If a documentation hook was configured, it also completed. |
-| `failed` | A stage raised an error or returned invalid output. Last validated files and any reports for that version remain available. |
+| `failed` | A stage raised an error or returned invalid output. Last validated files, intermediate outputs and any reports for that version remain available. |
 | `stopped` | The time budget, runner suite budget, or two-revision limit was reached. |
 
 The project budget uses a monotonic clock and is checked between synchronous

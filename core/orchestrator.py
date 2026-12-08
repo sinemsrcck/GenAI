@@ -155,19 +155,22 @@ def run_project(
 
     try:
         requirements = stage("Manager", lambda: ManagerAgent(model).run(request), schema="requirements")
+        reports["requirements"] = requirements
         architecture = stage(
             "Architect", lambda: ArchitectAgent(model).run(requirements), schema="architecture"
         )
+        reports["architecture"] = architecture
         files = stage(
             "Developer",
             lambda: DeveloperAgent(model).run(requirements, architecture),
             schema="files",
         )
-        test_cases = stage(
+        reports["test_cases"] = stage(
             "QA",
             lambda: {"cases": QAAgent(model).run(requirements, architecture)},
             schema="test_cases",
-        )["cases"]
+        )
+        test_cases = reports["test_cases"]["cases"]
 
         while True:
             test_report = stage("TestRunner", check, files, test_cases)
@@ -215,7 +218,8 @@ def run_project(
                 "Revision", revise, requirements, architecture, files, test_report, review_report,
                 schema="files",
             )
-            reports.clear()
+            for key in ("test_report", "review_report", "revision_decision"):
+                reports.pop(key, None)
 
         if documentation is None:
             emit("Documentation", "skipped", "Documentation skipped. No integration was supplied.")
