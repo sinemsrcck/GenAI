@@ -1,0 +1,414 @@
+{
+  "status": "success",
+  "files": [
+    {
+      "path": "index.html",
+      "content": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>Daily Task Planner</title>\n  <link rel=\"stylesheet\" href=\"style.css\">\n</head>\n<body>\n  <div class=\"app-container\">\n    <header class=\"app-header\">\n      <div class=\"header-brand\">\n        <svg class=\"header-icon\" width=\"28\" height=\"28\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\">\n          <path d=\"M9 11l3 3L22 4\"></path>\n          <path d=\"M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11\"></path>\n        </svg>\n        <h1>Daily Task Planner</h1>\n      </div>\n      <p class=\"header-subtitle\">Organize your thoughts, accomplish your goals.</p>\n    </header>\n\n    <div class=\"dashboard-grid\">\n      <main class=\"main-content card\">\n        <section class=\"task-input-section\">\n          <form id=\"todo-form\" class=\"todo-form\" onsubmit=\"return false;\">\n            <label for=\"todo-input\" class=\"sr-only\">New task description</label>\n            <input \n              type=\"text\" \n              id=\"todo-input\" \n              data-testid=\"todo-input\" \n              placeholder=\"What needs to be done today?\" \n              autocomplete=\"off\"\n            >\n            <button type=\"submit\" id=\"add-btn\" data-testid=\"add-btn\" class=\"btn btn-primary\">\n              <svg width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" aria-hidden=\"true\">\n                <line x1=\"12\" y1=\"5\" x2=\"12\" y2=\"19\"></line>\n                <line x1=\"5\" y1=\"12\" x2=\"19\" y2=\"12\"></line>\n              </svg>\n              <span>Add Task</span>\n            </button>\n          </form>\n        </section>\n\n        <section class=\"task-list-section\">\n          <div class=\"section-header\">\n            <h2>Your Tasks</h2>\n            <span id=\"task-counter\" class=\"task-counter\">0 tasks</span>\n          </div>\n\n          <ul id=\"todo-list\" data-testid=\"todo-list\" class=\"todo-list\">\n            <!-- Dynamic task items inserted here -->\n          </ul>\n\n          <div id=\"empty-state\" class=\"empty-state\">\n            <svg class=\"empty-icon\" width=\"48\" height=\"48\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" aria-hidden=\"true\">\n              <circle cx=\"12\" cy=\"12\" r=\"10\"></circle>\n              <path d=\"M8 12h8\"></path>\n            </svg>\n            <p>No tasks yet. Add a task above to get started!</p>\n          </div>\n        </section>\n      </main>\n\n      <aside class=\"sidebar\">\n        <div class=\"card summary-card\">\n          <h3>Progress Overview</h3>\n          <div class=\"progress-container\">\n            <div class=\"progress-bar-bg\">\n              <div id=\"progress-bar\" class=\"progress-bar-fill\" role=\"progressbar\" aria-valuenow=\"0\" aria-valuemin=\"0\" aria-valuemax=\"100\" style=\"width: 0%;\"></div>\n            </div>\n            <span id=\"progress-text\" class=\"progress-text\">0% completed</span>\n          </div>\n          <div class=\"stats-grid\">\n            <div class=\"stat-box\">\n              <span id=\"stat-total\" class=\"stat-number\">0</span>\n              <span class=\"stat-label\">Total</span>\n            </div>\n            <div class=\"stat-box\">\n              <span id=\"stat-pending\" class=\"stat-number\">0</span>\n              <span class=\"stat-label\">Pending</span>\n            </div>\n            <div class=\"stat-box\">\n              <span id=\"stat-completed\" class=\"stat-number\">0</span>\n              <span class=\"stat-label\">Done</span>\n            </div>\n          </div>\n        </div>\n\n        <div class=\"card tips-card\">\n          <h3>Planner Tip</h3>\n          <p>Break large goals into small, actionable steps. Check off tasks as you complete them to build daily momentum!</p>\n        </div>\n      </aside>\n    </div>\n  </div>\n\n  <script src=\"app.js\"></script>\n</body>\n</html>"
+    },
+    {
+      "path": "style.css",
+      "content": ":root {\n  --bg-color: #DDF3E8;\n  --primary: #800020;\n  --primary-hover: #590016;\n  --cream: #F5EBDD;\n  --light-cream: #FAF1E5;\n  --dark-cream: #F0E4D4;\n  --supporting-mint: #C4E8D5;\n  --text-main: #292929;\n  --text-muted: #52705F;\n  --shadow-sm: 0 2px 8px rgba(41, 41, 41, 0.05);\n  --shadow-md: 0 4px 16px rgba(41, 41, 41, 0.08);\n  --font-heading: \"Iowan Old Style\", \"Palatino Linotype\", Georgia, serif;\n  --font-body: system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif;\n  --radius-lg: 20px;\n  --radius-md: 12px;\n  --radius-sm: 8px;\n}\n\n*, *::before, *::after {\n  box-sizing: border-box;\n  margin: 0;\n  padding: 0;\n}\n\nbody {\n  background-color: var(--bg-color);\n  color: var(--text-main);\n  font-family: var(--font-body);\n  line-height: 1.5;\n  padding: 2rem 1rem;\n  min-height: 100vh;\n}\n\n.sr-only {\n  position: absolute;\n  width: 1px;\n  height: 1px;\n  padding: 0;\n  margin: -1px;\n  overflow: hidden;\n  clip: rect(0, 0, 0, 0);\n  white-space: nowrap;\n  border: 0;\n}\n\n.app-container {\n  max-width: 1100px;\n  margin: 0 auto;\n}\n\n.app-header {\n  margin-bottom: 2rem;\n  text-align: left;\n}\n\n.header-brand {\n  display: flex;\n  align-items: center;\n  gap: 0.75rem;\n  color: var(--primary);\n}\n\n.header-brand h1 {\n  font-family: var(--font-heading);\n  font-size: 2.25rem;\n  font-weight: 700;\n  letter-spacing: -0.02em;\n}\n\n.header-icon {\n  color: var(--primary);\n  flex-shrink: 0;\n}\n\n.header-subtitle {\n  color: var(--text-muted);\n  font-size: 1rem;\n  margin-top: 0.25rem;\n}\n\n.dashboard-grid {\n  display: grid;\n  grid-template-columns: 1fr 320px;\n  gap: 1.75rem;\n  align-items: start;\n}\n\n@media (max-width: 850px) {\n  .dashboard-grid {\n    grid-template-columns: 1fr;\n  }\n}\n\n.card {\n  background-color: var(--cream);\n  border-radius: var(--radius-lg);\n  padding: 1.75rem;\n  box-shadow: var(--shadow-md);\n  border: 1px solid var(--dark-cream);\n}\n\n.main-content {\n  display: flex;\n  flex-direction: column;\n  gap: 1.75rem;\n  background-color: var(--light-cream);\n}\n\n.todo-form {\n  display: flex;\n  gap: 0.75rem;\n}\n\n@media (max-width: 500px) {\n  .todo-form {\n    flex-direction: column;\n  }\n}\n\n#todo-input {\n  flex: 1;\n  padding: 0.85rem 1.15rem;\n  border-radius: var(--radius-md);\n  border: 2px solid var(--dark-cream);\n  background-color: #ffffff;\n  color: var(--text-main);\n  font-family: var(--font-body);\n  font-size: 1rem;\n  transition: border-color 0.2s ease, box-shadow 0.2s ease;\n}\n\n#todo-input:focus {\n  outline: none;\n  border-color: var(--primary);\n  box-shadow: 0 0 0 3px rgba(128, 0, 32, 0.15);\n}\n\n.btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  gap: 0.5rem;\n  padding: 0.85rem 1.5rem;\n  border-radius: var(--radius-md);\n  font-family: var(--font-body);\n  font-size: 0.95rem;\n  font-weight: 600;\n  cursor: pointer;\n  border: none;\n  transition: background-color 0.2s ease, transform 0.1s ease;\n}\n\n.btn-primary {\n  background-color: var(--primary);\n  color: var(--light-cream);\n}\n\n.btn-primary:hover {\n  background-color: var(--primary-hover);\n}\n\n.btn-primary:focus-visible {\n  outline: 3px solid var(--primary);\n  outline-offset: 2px;\n}\n\n.section-header {\n  display: flex;\n  justify-content: space-between;\n  align-items: center;\n  margin-bottom: 1rem;\n  padding-bottom: 0.5rem;\n  border-bottom: 2px solid var(--dark-cream);\n}\n\n.section-header h2 {\n  font-family: var(--font-heading);\n  font-size: 1.35rem;\n  color: var(--primary);\n}\n\n.task-counter {\n  font-size: 0.875rem;\n  font-weight: 600;\n  color: var(--text-muted);\n  background-color: var(--supporting-mint);\n  padding: 0.25rem 0.75rem;\n  border-radius: 999px;\n}\n\n.todo-list {\n  list-style: none;\n  display: flex;\n  flex-direction: column;\n  gap: 0.75rem;\n}\n\n.todo-item {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  padding: 0.9rem 1.1rem;\n  background-color: #ffffff;\n  border: 1px solid var(--dark-cream);\n  border-radius: var(--radius-md);\n  box-shadow: var(--shadow-sm);\n  transition: background-color 0.2s ease, border-color 0.2s ease;\n}\n\n.todo-item:hover {\n  border-color: var(--supporting-mint);\n}\n\n.todo-item.completed-item {\n  background-color: var(--light-cream);\n  opacity: 0.85;\n}\n\n.todo-item-left {\n  display: flex;\n  align-items: center;\n  gap: 0.85rem;\n  flex: 1;\n  min-width: 0;\n  margin-right: 0.75rem;\n}\n\n.todo-checkbox {\n  appearance: none;\n  -webkit-appearance: none;\n  width: 1.35rem;\n  height: 1.35rem;\n  border: 2px solid var(--text-muted);\n  border-radius: 6px;\n  background-color: #ffffff;\n  cursor: pointer;\n  display: grid;\n  place-content: center;\n  flex-shrink: 0;\n  transition: all 0.2s ease;\n}\n\n.todo-checkbox:hover {\n  border-color: var(--primary);\n}\n\n.todo-checkbox:checked {\n  background-color: var(--primary);\n  border-color: var(--primary);\n}\n\n.todo-checkbox:checked::before {\n  content: \"\";\n  width: 0.55rem;\n  height: 0.35rem;\n  border-left: 2px solid #ffffff;\n  border-bottom: 2px solid #ffffff;\n  transform: rotate(-45deg) translate(0.5px, -0.5px);\n}\n\n.todo-checkbox:focus-visible {\n  outline: 3px solid var(--primary);\n  outline-offset: 2px;\n}\n\n.todo-text {\n  font-size: 1rem;\n  color: var(--text-main);\n  word-break: break-word;\n  transition: color 0.2s ease, text-decoration 0.2s ease;\n}\n\n.todo-text.completed {\n  text-decoration: line-through;\n  color: var(--text-muted);\n}\n\n.delete-btn {\n  background: transparent;\n  border: none;\n  color: var(--text-muted);\n  padding: 0.4rem;\n  border-radius: var(--radius-sm);\n  cursor: pointer;\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  transition: color 0.2s ease, background-color 0.2s ease;\n  flex-shrink: 0;\n}\n\n.delete-btn:hover {\n  color: var(--primary);\n  background-color: var(--supporting-mint);\n}\n\n.delete-btn:focus-visible {\n  outline: 2px solid var(--primary);\n  outline-offset: 1px;\n}\n\n.empty-state {\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n  justify-content: center;\n  padding: 3rem 1rem;\n  text-align: center;\n  color: var(--text-muted);\n  gap: 0.75rem;\n}\n\n.empty-state.hidden {\n  display: none;\n}\n\n.empty-icon {\n  color: var(--text-muted);\n  opacity: 0.6;\n}\n\n.sidebar {\n  display: flex;\n  flex-direction: column;\n  gap: 1.5rem;\n}\n\n.summary-card h3, .tips-card h3 {\n  font-family: var(--font-heading);\n  font-size: 1.2rem;\n  color: var(--primary);\n  margin-bottom: 1rem;\n}\n\n.progress-container {\n  margin-bottom: 1.25rem;\n}\n\n.progress-bar-bg {\n  width: 100%;\n  height: 10px;\n  background-color: var(--dark-cream);\n  border-radius: 999px;\n  overflow: hidden;\n  margin-bottom: 0.4rem;\n}\n\n.progress-bar-fill {\n  height: 100%;\n  background-color: var(--primary);\n  border-radius: 999px;\n  transition: width 0.3s ease;\n}\n\n.progress-text {\n  font-size: 0.85rem;\n  color: var(--text-muted);\n  font-weight: 600;\n}\n\n.stats-grid {\n  display: grid;\n  grid-template-columns: repeat(3, 1fr);\n  gap: 0.5rem;\n  text-align: center;\n}\n\n.stat-box {\n  background-color: var(--supporting-mint);\n  padding: 0.75rem 0.5rem;\n  border-radius: var(--radius-md);\n  display: flex;\n  flex-direction: column;\n  align-items: center;\n}\n\n.stat-number {\n  font-size: 1.25rem;\n  font-weight: 700;\n  color: var(--primary);\n  line-height: 1.2;\n}\n\n.stat-label {\n  font-size: 0.75rem;\n  color: var(--text-main);\n  text-transform: uppercase;\n  letter-spacing: 0.05em;\n  margin-top: 0.2rem;\n}\n\n.tips-card {\n  background-color: var(--supporting-mint);\n  border-color: var(--supporting-mint);\n}\n\n.tips-card p {\n  font-size: 0.9rem;\n  color: var(--text-main);\n  line-height: 1.45;\n}\n\n@media (prefers-reduced-motion: reduce) {\n  *, *::before, *::after {\n    transition: none !important;\n    animation: none !important;\n  }\n}\n"
+    },
+    {
+      "path": "app.js",
+      "content": "document.addEventListener('DOMContentLoaded', () => {\n  const STORAGE_KEY = 'todo_app_tasks';\n\n  const todoForm = document.getElementById('todo-form');\n  const todoInput = document.getElementById('todo-input');\n  const todoList = document.getElementById('todo-list');\n  const emptyState = document.getElementById('empty-state');\n  const taskCounter = document.getElementById('task-counter');\n  const statTotal = document.getElementById('stat-total');\n  const statPending = document.getElementById('stat-pending');\n  const statCompleted = document.getElementById('stat-completed');\n  const progressBar = document.getElementById('progress-bar');\n  const progressText = document.getElementById('progress-text');\n\n  let tasks = [];\n\n  function loadTasks() {\n    try {\n      const data = localStorage.getItem(STORAGE_KEY);\n      if (data) {\n        tasks = JSON.parse(data);\n        if (!Array.isArray(tasks)) {\n          tasks = [];\n        }\n      }\n    } catch (e) {\n      console.error('Error loading tasks from localStorage', e);\n      tasks = [];\n    }\n  }\n\n  function saveTasks() {\n    try {\n      localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));\n    } catch (e) {\n      console.error('Error saving tasks to localStorage', e);\n    }\n  }\n\n  function createSVGIcon() {\n    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');\n    svg.setAttribute('width', '18');\n    svg.setAttribute('height', '18');\n    svg.setAttribute('viewBox', '0 0 24 24');\n    svg.setAttribute('fill', 'none');\n    svg.setAttribute('stroke', 'currentColor');\n    svg.setAttribute('stroke-width', '2');\n    svg.setAttribute('stroke-linecap', 'round');\n    svg.setAttribute('stroke-linejoin', 'round');\n    svg.setAttribute('aria-hidden', 'true');\n\n    const polyline = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');\n    polyline.setAttribute('points', '3 6 5 6 21 6');\n\n    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');\n    path.setAttribute('d', 'M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2');\n\n    svg.appendChild(polyline);\n    svg.appendChild(path);\n    return svg;\n  }\n\n  function createTaskElement(task) {\n    const li = document.createElement('li');\n    li.className = 'todo-item';\n    if (task.completed) {\n      li.classList.add('completed-item');\n    }\n    li.setAttribute('data-testid', 'todo-item');\n\n    const leftDiv = document.createElement('div');\n    leftDiv.className = 'todo-item-left';\n\n    const checkbox = document.createElement('input');\n    checkbox.type = 'checkbox';\n    checkbox.className = 'todo-checkbox';\n    checkbox.checked = Boolean(task.completed);\n    checkbox.setAttribute('data-testid', 'todo-checkbox');\n    checkbox.setAttribute('aria-label', `Mark task \"${task.text}\" as ${task.completed ? 'incomplete' : 'complete'}`);\n\n    checkbox.addEventListener('change', () => {\n      toggleTask(task.id);\n    });\n\n    const textSpan = document.createElement('span');\n    textSpan.className = 'todo-text';\n    textSpan.setAttribute('data-testid', 'todo-text');\n    textSpan.textContent = task.text;\n\n    if (task.completed) {\n      textSpan.classList.add('completed');\n      textSpan.style.textDecoration = 'line-through';\n    } else {\n      textSpan.classList.remove('completed');\n      textSpan.style.textDecoration = 'none';\n    }\n\n    leftDiv.appendChild(checkbox);\n    leftDiv.appendChild(textSpan);\n\n    const deleteBtn = document.createElement('button');\n    deleteBtn.type = 'button';\n    deleteBtn.className = 'delete-btn';\n    deleteBtn.setAttribute('data-testid', 'delete-btn');\n    deleteBtn.setAttribute('aria-label', `Delete task \"${task.text}\"`);\n    deleteBtn.appendChild(createSVGIcon());\n\n    deleteBtn.addEventListener('click', () => {\n      deleteTask(task.id);\n    });\n\n    li.appendChild(leftDiv);\n    li.appendChild(deleteBtn);\n\n    return li;\n  }\n\n  function updateStats() {\n    const total = tasks.length;\n    const completed = tasks.filter(t => t.completed).length;\n    const pending = total - completed;\n    const percentage = total === 0 ? 0 : Math.round((completed / total) * 100);\n\n    if (taskCounter) {\n      taskCounter.textContent = `${total} ${total === 1 ? 'task' : 'tasks'}`;\n    }\n    if (statTotal) {\n      statTotal.textContent = total.toString();\n    }\n    if (statPending) {\n      statPending.textContent = pending.toString();\n    }\n    if (statCompleted) {\n      statCompleted.textContent = completed.toString();\n    }\n    if (progressBar) {\n      progressBar.style.width = `${percentage}%`;\n      progressBar.setAttribute('aria-valuenow', percentage.toString());\n    }\n    if (progressText) {\n      progressText.textContent = `${percentage}% completed`;\n    }\n\n    if (emptyState) {\n      if (total === 0) {\n        emptyState.classList.remove('hidden');\n      } else {\n        emptyState.classList.add('hidden');\n      }\n    }\n  }\n\n  function render() {\n    todoList.textContent = '';\n    tasks.forEach(task => {\n      const itemEl = createTaskElement(task);\n      todoList.appendChild(itemEl);\n    });\n    updateStats();\n  }\n\n  function addTask(text) {\n    const trimmed = text.trim();\n    if (!trimmed) return;\n\n    const newTask = {\n      id: Date.now().toString() + '_' + Math.random().toString(36).substring(2, 7),\n      text: trimmed,\n      completed: false\n    };\n\n    tasks.push(newTask);\n    saveTasks();\n    render();\n  }\n\n  function toggleTask(id) {\n    const task = tasks.find(t => t.id === id);\n    if (task) {\n      task.completed = !task.completed;\n      saveTasks();\n      render();\n    }\n  }\n\n  function deleteTask(id) {\n    tasks = tasks.filter(t => t.id !== id);\n    saveTasks();\n    render();\n  }\n\n  todoForm.addEventListener('submit', (e) => {\n    e.preventDefault();\n    const value = todoInput.value;\n    if (value.trim() !== '') {\n      addTask(value);\n      todoInput.value = '';\n    }\n  });\n\n  loadTasks();\n  render();\n});\n"
+    }
+  ],
+  "reports": {
+    "requirements": {
+      "id": "todo-list-app",
+      "description": "A browser-based To-Do List application built using plain HTML, CSS, and JavaScript. Users can add tasks using an input field and an Add button or Enter key, toggle task completion with strikethrough formatting, delete tasks, and persist task data in localStorage across browser sessions.",
+      "acceptance_criteria": [
+        {
+          "id": "AC-1",
+          "text": "With an empty task list, typing 'Buy groceries' into the text input with data-testid 'todo-input' and clicking the 'add-btn' button creates a new 'todo-item' in 'todo-list' containing a 'todo-text' element with text 'Buy groceries', an unchecked 'todo-checkbox', and a 'delete-btn' button."
+        },
+        {
+          "id": "AC-2",
+          "text": "With an empty task list, typing 'Walk the dog' into 'todo-input' and pressing the Enter key creates a new 'todo-item' in 'todo-list' containing a 'todo-text' element with text 'Walk the dog'."
+        },
+        {
+          "id": "AC-3",
+          "text": "Typing whitespace only (e.g., '   ') or leaving 'todo-input' empty and clicking 'add-btn' or pressing Enter does not add any 'todo-item' to 'todo-list'."
+        },
+        {
+          "id": "AC-4",
+          "text": "Clicking the 'todo-checkbox' for a task toggles its checked state and applies a strikethrough text decoration style to the corresponding 'todo-text' element."
+        },
+        {
+          "id": "AC-5",
+          "text": "Clicking the 'delete-btn' on a task row removes that specific 'todo-item' element from 'todo-list'."
+        },
+        {
+          "id": "AC-6",
+          "text": "After adding a task 'Read a book' and marking its 'todo-checkbox' as checked, reloading the browser page retains the task 'Read a book' inside 'todo-list' with its checkbox checked and strikethrough style applied."
+        }
+      ],
+      "required_test_ids": [
+        "todo-input",
+        "add-btn",
+        "todo-list",
+        "todo-item",
+        "todo-text",
+        "todo-checkbox",
+        "delete-btn"
+      ]
+    },
+    "architecture": {
+      "stack": {
+        "languages": [
+          "HTML",
+          "CSS",
+          "JavaScript"
+        ],
+        "frameworks": [],
+        "storage": "localStorage"
+      },
+      "files": [
+        {
+          "path": "index.html",
+          "purpose": "Main HTML markup containing the task input form and task list structure."
+        },
+        {
+          "path": "style.css",
+          "purpose": "Styles for layout, task item formatting, and strikethrough completion state."
+        },
+        {
+          "path": "app.js",
+          "purpose": "Handles task creation, state updates, delete logic, DOM rendering, and localStorage persistence."
+        }
+      ],
+      "design": {
+        "data_model": {
+          "tasks": [
+            {
+              "id": "string",
+              "text": "string",
+              "completed": "boolean"
+            }
+          ]
+        },
+        "storage_key": "todo_app_tasks",
+        "components": [
+          "Task input row with input field and add button",
+          "Task list container",
+          "Task item row with checkbox, text, and delete button"
+        ],
+        "notes": "Validation trims whitespace before adding tasks. Checking a task toggles its completed boolean property, adds strikethrough decoration to todo-text, and updates localStorage."
+      },
+      "test_ids": {
+        "todo_input": "todo-input",
+        "add_button": "add-btn",
+        "todo_list": "todo-list",
+        "todo_item": "todo-item",
+        "todo_text": "todo-text",
+        "todo_checkbox": "todo-checkbox",
+        "delete_button": "delete-btn"
+      }
+    },
+    "test_cases": {
+      "cases": [
+        {
+          "id": "TC-1",
+          "criterion_id": "AC-1",
+          "description": "Verify adding a task by typing into input and clicking Add button",
+          "steps": [
+            {
+              "op": "fill",
+              "test_id": "todo-input",
+              "value": "Buy groceries"
+            },
+            {
+              "op": "click",
+              "test_id": "add-btn"
+            },
+            {
+              "op": "assert_count",
+              "test_id": "todo-item",
+              "equals": 1
+            },
+            {
+              "op": "assert_text",
+              "test_id": "todo-text",
+              "equals": "Buy groceries"
+            },
+            {
+              "op": "assert_checked",
+              "test_id": "todo-checkbox",
+              "checked": false
+            },
+            {
+              "op": "assert_visible",
+              "test_id": "delete-btn"
+            }
+          ]
+        },
+        {
+          "id": "TC-2",
+          "criterion_id": "AC-2",
+          "description": "Verify adding a task by typing into input and pressing Enter key",
+          "steps": [
+            {
+              "op": "fill",
+              "test_id": "todo-input",
+              "value": "Walk the dog"
+            },
+            {
+              "op": "press",
+              "test_id": "todo-input",
+              "key": "Enter"
+            },
+            {
+              "op": "assert_count",
+              "test_id": "todo-item",
+              "equals": 1
+            },
+            {
+              "op": "assert_text",
+              "test_id": "todo-text",
+              "equals": "Walk the dog"
+            }
+          ]
+        },
+        {
+          "id": "TC-3",
+          "criterion_id": "AC-3",
+          "description": "Verify empty input does not add a task when clicking Add button",
+          "steps": [
+            {
+              "op": "fill",
+              "test_id": "todo-input",
+              "value": ""
+            },
+            {
+              "op": "click",
+              "test_id": "add-btn"
+            },
+            {
+              "op": "assert_count",
+              "test_id": "todo-item",
+              "equals": 0
+            }
+          ]
+        },
+        {
+          "id": "TC-4",
+          "criterion_id": "AC-3",
+          "description": "Verify whitespace-only input does not add a task when pressing Enter key",
+          "steps": [
+            {
+              "op": "fill",
+              "test_id": "todo-input",
+              "value": "   "
+            },
+            {
+              "op": "press",
+              "test_id": "todo-input",
+              "key": "Enter"
+            },
+            {
+              "op": "assert_count",
+              "test_id": "todo-item",
+              "equals": 0
+            }
+          ]
+        },
+        {
+          "id": "TC-5",
+          "criterion_id": "AC-4",
+          "description": "Verify checking and unchecking a task checkbox toggles state",
+          "steps": [
+            {
+              "op": "fill",
+              "test_id": "todo-input",
+              "value": "Task to complete"
+            },
+            {
+              "op": "click",
+              "test_id": "add-btn"
+            },
+            {
+              "op": "assert_checked",
+              "test_id": "todo-checkbox",
+              "checked": false
+            },
+            {
+              "op": "check",
+              "test_id": "todo-checkbox"
+            },
+            {
+              "op": "assert_checked",
+              "test_id": "todo-checkbox",
+              "checked": true
+            },
+            {
+              "op": "uncheck",
+              "test_id": "todo-checkbox"
+            },
+            {
+              "op": "assert_checked",
+              "test_id": "todo-checkbox",
+              "checked": false
+            }
+          ]
+        },
+        {
+          "id": "TC-6",
+          "criterion_id": "AC-5",
+          "description": "Verify clicking delete button removes task item from list",
+          "steps": [
+            {
+              "op": "fill",
+              "test_id": "todo-input",
+              "value": "Item to remove"
+            },
+            {
+              "op": "click",
+              "test_id": "add-btn"
+            },
+            {
+              "op": "assert_count",
+              "test_id": "todo-item",
+              "equals": 1
+            },
+            {
+              "op": "click",
+              "test_id": "delete-btn"
+            },
+            {
+              "op": "assert_count",
+              "test_id": "todo-item",
+              "equals": 0
+            }
+          ]
+        },
+        {
+          "id": "TC-7",
+          "criterion_id": "AC-6",
+          "description": "Verify task state persists after page reload",
+          "steps": [
+            {
+              "op": "fill",
+              "test_id": "todo-input",
+              "value": "Read a book"
+            },
+            {
+              "op": "click",
+              "test_id": "add-btn"
+            },
+            {
+              "op": "check",
+              "test_id": "todo-checkbox"
+            },
+            {
+              "op": "assert_checked",
+              "test_id": "todo-checkbox",
+              "checked": true
+            },
+            {
+              "op": "reload"
+            },
+            {
+              "op": "assert_count",
+              "test_id": "todo-item",
+              "equals": 1
+            },
+            {
+              "op": "assert_text",
+              "test_id": "todo-text",
+              "equals": "Read a book"
+            },
+            {
+              "op": "assert_checked",
+              "test_id": "todo-checkbox",
+              "checked": true
+            }
+          ]
+        }
+      ]
+    },
+    "test_report": {
+      "passed": true,
+      "cases": [
+        {
+          "id": "TC-1",
+          "criterion_id": "AC-1",
+          "description": "Verify adding a task by typing into input and clicking Add button",
+          "status": "passed",
+          "message": ""
+        },
+        {
+          "id": "TC-2",
+          "criterion_id": "AC-2",
+          "description": "Verify adding a task by typing into input and pressing Enter key",
+          "status": "passed",
+          "message": ""
+        },
+        {
+          "id": "TC-3",
+          "criterion_id": "AC-3",
+          "description": "Verify empty input does not add a task when clicking Add button",
+          "status": "passed",
+          "message": ""
+        },
+        {
+          "id": "TC-4",
+          "criterion_id": "AC-3",
+          "description": "Verify whitespace-only input does not add a task when pressing Enter key",
+          "status": "passed",
+          "message": ""
+        },
+        {
+          "id": "TC-5",
+          "criterion_id": "AC-4",
+          "description": "Verify checking and unchecking a task checkbox toggles state",
+          "status": "passed",
+          "message": ""
+        },
+        {
+          "id": "TC-6",
+          "criterion_id": "AC-5",
+          "description": "Verify clicking delete button removes task item from list",
+          "status": "passed",
+          "message": ""
+        },
+        {
+          "id": "TC-7",
+          "criterion_id": "AC-6",
+          "description": "Verify task state persists after page reload",
+          "status": "passed",
+          "message": ""
+        }
+      ],
+      "errors": []
+    },
+    "review_report": {
+      "approved": true,
+      "issues": []
+    },
+    "revision_decision": {
+      "retry": false,
+      "reason": "Stop: tests passed and review approved."
+    }
+  },
+  "logs": [
+    "Manager started.",
+    "Manager completed.",
+    "Architect started.",
+    "Architect completed.",
+    "Developer started.",
+    "Developer completed.",
+    "QA started.",
+    "QA completed.",
+    "TestRunner started.",
+    "TestRunner completed.",
+    "Reviewer started.",
+    "Reviewer completed.",
+    "RevisionPolicy started.",
+    "RevisionPolicy completed.",
+    "Stop: tests passed and review approved.",
+    "Documentation skipped. No integration was supplied.",
+    "Project finished with status success."
+  ],
+  "revisions": 0
+}

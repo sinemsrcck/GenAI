@@ -1,0 +1,55 @@
+{
+  "passed": true,
+  "cases": [
+    {
+      "id": "TODO-1",
+      "criterion_id": "A-1",
+      "description": "Add a task with the Add button",
+      "status": "passed",
+      "message": ""
+    },
+    {
+      "id": "TODO-2",
+      "criterion_id": "A-2",
+      "description": "Add a task with the Enter key",
+      "status": "passed",
+      "message": ""
+    },
+    {
+      "id": "TODO-3",
+      "criterion_id": "A-3",
+      "description": "Empty and whitespace-only text is not added",
+      "status": "passed",
+      "message": ""
+    },
+    {
+      "id": "TODO-4",
+      "criterion_id": "A-4",
+      "description": "Mark a task as completed",
+      "status": "passed",
+      "message": ""
+    },
+    {
+      "id": "TODO-5",
+      "criterion_id": "A-5",
+      "description": "Delete removes only the clicked task",
+      "status": "passed",
+      "message": ""
+    },
+    {
+      "id": "TODO-6",
+      "criterion_id": "A-6",
+      "description": "Tasks are still there after a refresh",
+      "status": "passed",
+      "message": ""
+    },
+    {
+      "id": "TODO-7",
+      "criterion_id": "A-6",
+      "description": "Completed state is still there after a refresh",
+      "status": "passed",
+      "message": ""
+    }
+  ],
+  "errors": []
+}
