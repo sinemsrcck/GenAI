@@ -1,0 +1,10 @@
+# Daylight theme for the DevCrew AI Streamlit interface.
+# Same palette as the Developer agent's default design (prompts/developer.txt).
+
+[theme]
+base = "light"
+primaryColor = "#800020"
+backgroundColor = "#DDF3E8"
+secondaryBackgroundColor = "#F5EBDD"
+textColor = "#292929"
+font = "sans serif"
