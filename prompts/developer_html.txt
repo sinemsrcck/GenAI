@@ -1,0 +1,15 @@
+Structure:
+- Write a full document with <!DOCTYPE html>, the lang attribute, a title and <meta name="viewport" content="width=device-width, initial-scale=1">.
+- {{LINKING}}
+- Use semantic elements (header, main, section, form, ul/li, button, footer). Every form control needs a visible or visually hidden <label>, or an aria-label. Choose the control that fits the data: <select> for a choice from a list, number and date inputs for numbers and dates, <button type="button"> for actions outside a form submit.
+- Give a unique id to every element that JavaScript has to read, fill, show or hide, including containers for generated items, empty states, and error and status messages (role="status" or aria-live="polite").
+- Put consecutive sections of a page inside one layout container, so that CSS can space them evenly. Use short, clear class names and no inline styles.
+- A dialog needs role="dialog", aria-modal="true", a label and a close button, and is hidden at the start.
+- Draw icons with small inline SVGs marked aria-hidden="true".
+- With several pages, use the same header and navigation on each and link the pages to each other.
+
+Test ids (ARCHITECTURE.test_ids maps element names to data-testid values):
+- Add data-testid="<value>" with the exact value to every listed element that is part of this page's markup. Elements that JavaScript creates (such as list items and the buttons inside them) get theirs in the JavaScript.
+- If a row and its text have separate test ids, put the text id on the element that contains only that text. The same applies to a displayed number: only the number, without a label or unit.
+
+Layout: choose one that fits the kind of app, not one template for every app. For example, a dashboard with summary cards and a wide main area for a planner or management app; one compact, centered card for a calculator; a large editor area with its tools for a text app. Layout wishes in REQUIREMENTS come first. Extra displays such as counters or progress are welcome only when JavaScript computes them from the app's real state.
