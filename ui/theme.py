@@ -488,6 +488,16 @@ DAYLIGHT_CSS = """
 
 /* Responsive */
 
+/* Streamlit only stacks columns at 640px, which leaves the pipeline card too
+   narrow for the agent names. Share the width first, then stack. */
+@media (max-width: 1150px) {
+  .st-key-main_columns [data-testid="stColumn"] { flex: 1 1 0; }
+}
+
+@media (max-width: 960px) {
+  .st-key-main_columns [data-testid="stColumn"] { flex: 1 1 100%; min-width: 100%; }
+}
+
 @media (max-width: 640px) {
   [data-testid="stMainBlockContainer"] { padding: 1rem 1rem 2rem; }
   .stApp .dl-welcome { gap: 1rem; padding: 1.75rem 0 1.5rem; }
@@ -506,6 +516,13 @@ DAYLIGHT_CSS = """
   .st-key-results_card { padding: 1.25rem; border-radius: var(--radius-md); }
   [data-testid="stBaseButton-primary"],
   [data-testid="stDownloadButton"] button { width: 100%; }
+}
+
+/* Small phones: tighter agent rows keep long names such as "Documentation" on one line. */
+@media (max-width: 380px) {
+  .stApp .dl-agent { gap: 0.5rem; padding: 0.7rem 0.6rem; }
+  .stApp .dl-agent-icon { width: 1.75rem; height: 1.75rem; }
+  .stApp .dl-pill { padding: 0.25rem 0.5rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

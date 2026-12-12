@@ -53,9 +53,14 @@ if "agent_statuses" not in st.session_state:
         name: "pending" for name in agent_names
     }
 
+if "project_status" not in st.session_state:
+    st.session_state.project_status = None
+
 summary_container = st.empty()
 
-project_column, pipeline_column = st.columns([2, 1], gap="medium")
+project_column, pipeline_column = st.container(key="main_columns").columns(
+    [2, 1], gap="medium"
+)
 
 with project_column:
     with st.container(key="project_card"):
@@ -92,7 +97,7 @@ def display_agent_statuses():
     with summary_container.container():
         render_summary(statuses)
     with status_container.container():
-        render_pipeline(statuses)
+        render_pipeline(statuses, st.session_state.project_status)
 
 
 display_agent_statuses()
@@ -110,7 +115,7 @@ def on_agent_event(event: dict) -> None:
         "started": "running",
         "completed": "completed",
         "error": "failed",
-        "skipped": "pending",
+        "skipped": "skipped",
     }
 
     if event_type in status_mapping:
@@ -118,6 +123,19 @@ def on_agent_event(event: dict) -> None:
             status_mapping[event_type]
         )
         display_agent_statuses()
+
+
+def finish_pipeline(result: dict) -> None:
+    """Show the final project status using the orchestrator result."""
+    statuses = st.session_state.agent_statuses
+    if (
+        result["status"] == "success"
+        and not result.get("revisions")
+        and statuses["Revision"] == "pending"
+    ):
+        statuses["Revision"] = "skipped"
+    st.session_state.project_status = result["status"]
+    display_agent_statuses()
 
 
 if generate_button:
@@ -128,6 +146,7 @@ if generate_button:
             st.session_state.agent_statuses = {
                 name: "pending" for name in agent_names
             }
+            st.session_state.project_status = "running"
             display_agent_statuses()
 
             try:
@@ -141,6 +160,8 @@ if generate_button:
                         documentation=documentation_hook,
                         timeout_seconds=900,
                     )
+
+                finish_pipeline(result)
 
                 with st.container(key="results_card"):
                     render_card_header(
@@ -224,6 +245,9 @@ if generate_button:
                                 st.write(message)
 
             except Exception as exc:
+                if st.session_state.project_status == "running":
+                    st.session_state.project_status = "failed"
+                    display_agent_statuses()
                 st.error(f"An error occurred: {exc}")
 
 render_footer()

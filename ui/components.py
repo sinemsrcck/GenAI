@@ -22,6 +22,7 @@ STATUS_LABELS = {
     "running": "Running",
     "completed": "Done",
     "failed": "Failed",
+    "skipped": "Skipped",
 }
 
 _ICON_ATTRS = (
@@ -35,6 +36,7 @@ STATUS_ICONS = {
     "running": f'<svg {_ICON_ATTRS}><path d="M13.5 8A5.5 5.5 0 1 1 8 2.5"/></svg>',
     "completed": f'<svg {_ICON_ATTRS}><path d="M3.5 8.5l3 3 6-6.5"/></svg>',
     "failed": f'<svg {_ICON_ATTRS}><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>',
+    "skipped": f'<svg {_ICON_ATTRS}><path d="M4 8h8"/></svg>',
 }
 
 
@@ -68,13 +70,13 @@ def render_agent_status(agent_name: str, status: str) -> None:
 
 def _counts(statuses: dict) -> tuple:
     keys = [_status_key(value) for value in statuses.values()]
-    return len(keys), keys.count("completed"), keys.count("failed")
+    return len(keys), keys.count("completed"), keys.count("failed"), keys.count("skipped")
 
 
 def render_summary(statuses: dict) -> None:
     """Show the bento summary cards computed from the agent statuses."""
-    total, completed, failed = _counts(statuses)
-    remaining = total - completed - failed
+    total, completed, failed, skipped = _counts(statuses)
+    remaining = total - completed - failed - skipped
     st.markdown(
         f"""
 <section class="dl-stats" aria-label="Pipeline summary">
@@ -87,20 +89,34 @@ def render_summary(statuses: dict) -> None:
     )
 
 
-def render_pipeline(statuses: dict) -> None:
-    """Show the progress ring and the status of every agent."""
-    total, completed, failed = _counts(statuses)
-    percent = round(completed * 100 / total) if total else 0
+def render_pipeline(statuses: dict, project_status: str | None = None) -> None:
+    """Show the progress ring and the status of every agent.
+
+    project_status is None before the first run, "running" during a run, and the
+    final result status ("success", "failed" or "stopped") afterwards.
+    """
+    total, completed, failed, skipped = _counts(statuses)
+    # Skipped agents need no work, so they count as progress but not as done.
+    percent = round((completed + skipped) * 100 / total) if total else 0
     running = [name for name, value in statuses.items() if _status_key(value) == "running"]
 
-    if failed:
+    if project_status == "success":
+        note = "Project complete"
+    elif project_status == "stopped":
+        note = "Project stopped"
+    elif failed:
         note = f"{failed} agent{'s' if failed != 1 else ''} failed"
+    elif project_status == "failed":
+        note = "Project failed"
     elif running:
         note = f"{escape(running[0])} is working"
-    elif total and completed == total:
-        note = "All agents are done"
+    elif project_status == "running":
+        note = "Project in progress"
     else:
         note = "Waiting for your project"
+    detail = f"{completed} of {total} agents done"
+    if skipped:
+        detail += f", {skipped} skipped"
 
     rows = "".join(agent_status_html(name, value) for name, value in statuses.items())
     st.markdown(
@@ -110,7 +126,7 @@ def render_pipeline(statuses: dict) -> None:
     <svg viewBox="0 0 120 120" aria-hidden="true" focusable="false"><circle class="dl-ring-track" cx="60" cy="60" r="52" pathLength="100"/><circle class="dl-ring-fill" cx="60" cy="60" r="52" pathLength="100" style="stroke-dashoffset: {100 - percent}"/></svg>
     <p class="dl-ring-value">{percent}%</p>
   </div>
-  <p class="dl-progress-note" aria-live="polite"><strong>{note}</strong>{completed} of {total} agents done</p>
+  <p class="dl-progress-note" aria-live="polite"><strong>{note}</strong>{detail}</p>
 </div>
 <ul class="dl-agents">{rows}</ul>
 """,
