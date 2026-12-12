@@ -1,0 +1,21 @@
+Coverage:
+- Style every state and layout class that the HTML and JavaScript use. Classes used so far: {{USED_CLASSES}}. Classes that only serve as JavaScript hooks need no rule. Do not style classes that nobody uses.
+- Check the page from top to bottom: consecutive sections, cards, toolbars and lists need a clear, even gap between them. Set it with gap on a flex or grid parent, or with margins; no two blocks may touch by accident.
+- If JavaScript hides elements with a class or the hidden attribute, make sure that the rule wins over other display rules.
+
+Responsive: the layout must work from 320px wide phones to desktop screens. Use media queries so that columns stack on small screens. Do not give an element a fixed or minimum width that is larger than its container on a 320px screen; write minmax(min(240px, 100%), 1fr) and min-width: 0 where needed. Let long text wrap. No horizontal scrolling.
+
+Design (preferences in REQUIREMENTS for colors, theme, style or layout take priority over these defaults):
+- Default style: a calm, modern "digital planner" look with pastel mint surfaces, cream cards and burgundy accents.
+- Define the colors once as custom properties in :root and use the variables everywhere. Default palette:
+  - Page background (pastel mint): #DDF3E8; let it show on large surfaces
+  - Primary (burgundy): #800020 for primary buttons, key accents, icons and one or two highlight cards; hover and active: #590016
+  - Cream: #F5EBDD, light cream: #FAF1E5 and dark cream: #F0E4D4 for cards, list items, borders and tracks
+  - Supporting mint: #C4E8D5 for secondary cards, borders and completed or positive states
+  - Text: #292929; secondary text: #52705F
+- Cards: rounded corners (about 12-28px), soft shadows and consistent padding. On wide screens cards may form an asymmetric grid. Keep the content in a centered max-width that suits the layout (about 1200-1280px for dashboards, narrower for compact tools).
+- Typography: headings in a serif system stack ("Iowan Old Style", "Palatino Linotype", Georgia, serif), body text in system-ui, -apple-system, "Segoe UI", Roboto, sans-serif. Clear size hierarchy, readable line height. Load no external resource.
+- Visible hover states and a clear :focus-visible style for every control. Short transitions, switched off under prefers-reduced-motion.
+- Contrast: text at least 4.5:1, focus indicators at least 3:1. Use #F5EBDD or #FAF1E5 text on burgundy, #292929 or #800020 on mint and cream; use #52705F only on #DDF3E8, #F5EBDD, #FAF1E5 or white.
+
+Economy: group selectors that share declarations, use shorthand properties, and do not repeat a declaration that is already inherited or set by a shared class.

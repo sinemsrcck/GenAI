@@ -29,6 +29,7 @@ from agents.reviewer import ReviewerAgent
 from core.revision_policy import decide_revision
 from core.schemas import validate_output
 from evaluation.compare import multi_agent_system
+from tests.file_llm import FileLLM
 
 ROOT = Path(__file__).resolve().parent.parent
 DEV_FIXTURES = ROOT / "tests" / "fixtures" / "developer"
@@ -145,22 +146,31 @@ class TestDeveloperIntegration(unittest.TestCase):
         architecture = ArchitectAgent(arch_llm).run(self.requirements)
         self.assertEqual(validate_output("architecture", architecture), architecture)
 
-        dev_llm = mock.Mock(return_value=json.dumps({"files": self.read_app(self.TODO_BEFORE)}))
-        files = DeveloperAgent(dev_llm).run(self.requirements, architecture)
-        self.assertEqual(validate_output("files", files), files)
+        # The Developer rejects an app without a required data-testid, so its version of the buggy app
+        # sets delete-btn. All other bugs stay. The original buggy app goes to Revision directly.
+        before = validate_output("files", self.read_app(self.TODO_BEFORE))
+        label = "del.textContent = 'Delete';"
+        generated = [dict(f, content=f["content"].replace(label, f"{label}\n    del.setAttribute('data-testid', 'delete-btn');"))
+                     for f in before]
+        self.assertNotEqual(generated, before)
+        developed = DeveloperAgent(FileLLM(generated)).run(self.requirements, architecture)
+        self.assertEqual(validate_output("files", developed), developed)
+        self.assertEqual({f["path"]: f["content"] for f in developed}, {f["path"]: f["content"] for f in generated})
 
         test_report = validate_output("test_report", load_json(DEV_FIXTURES / "test_report.json"))
         review_report = validate_output("review_report", load_json(DEV_FIXTURES / "review_report.json"))
-
         fixes = self.read_app(TODO_AFTER, paths={"index.html", "app.js"})
-        rev_llm = mock.Mock(return_value=json.dumps({"files": fixes}))
-        result = RevisionAgent(rev_llm).run(self.requirements, architecture, files, test_report, review_report)
-
-        self.assertEqual(validate_output("files", result["files"]), result["files"])
-        self.assertEqual([f["path"] for f in result["files"]], [f["path"] for f in files])
-        self.assertEqual(sorted(result["changed_paths"]), ["app.js", "index.html"])
         expected = {f["path"]: f["content"] for f in self.read_app(TODO_AFTER)}
-        self.assertEqual({f["path"]: f["content"] for f in result["files"]}, expected)
+
+        for name, files in (("from the Developer", developed), ("original buggy app", before)):
+            with self.subTest(files=name):
+                rev_llm = mock.Mock(return_value=json.dumps({"files": fixes}))
+                result = RevisionAgent(rev_llm).run(self.requirements, architecture, files, test_report, review_report)
+
+                self.assertEqual(validate_output("files", result["files"]), result["files"])
+                self.assertEqual([f["path"] for f in result["files"]], [f["path"] for f in files])
+                self.assertEqual(sorted(result["changed_paths"]), ["app.js", "index.html"])
+                self.assertEqual({f["path"]: f["content"] for f in result["files"]}, expected)
 
     def test_runner_report_to_revision(self):
         # Same error shape as testing/runner.py: case_id, criterion_id, message only (no file/location).

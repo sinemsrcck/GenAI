@@ -1,0 +1,312 @@
+"""Tests for the shared raw-code generation module. No real LLM is called."""
+
+import contextlib
+import unittest
+from unittest import mock
+
+from agents import file_generation as fg
+from agents.file_generation import (
+    FileGenerationError,
+    FileOutputError,
+    Finding,
+    build_context,
+    file_interface,
+    generate_file,
+    generation_order,
+    id_lookup_findings,
+    link_findings,
+    output_instructions,
+    parse_file_output,
+    test_id_findings,
+    test_id_status,
+    unused_file_findings,
+)
+from tests.file_llm import file_answer, requested_path
+
+JS = 'const label = `Mark "${task.text}" as done`;\nconst re = /\\d+\\n/;\n// 100% {{X}} <<<'
+
+
+def f(path, content=""):
+    return {"path": path, "content": content}
+
+
+class TestParseFileOutput(unittest.TestCase):
+    def rejected(self, raw, part, path="app.js", **kwargs):
+        with self.assertRaises(FileOutputError) as ctx:
+            parse_file_output(raw, path, **kwargs)
+        self.assertIn(part, str(ctx.exception))
+        return ctx.exception
+
+    def test_raw_code_needs_no_escaping(self):
+        self.assertEqual(parse_file_output(file_answer("app.js", JS), "app.js"), JS)
+
+    def test_outer_whitespace_crlf_and_unicode(self):
+        raw = "\n  <<<FILE a/app.js>>>\r\nlet s = 'Görev ✓';\r\nrun();\r\n<<<END FILE a/app.js>>>\n\n"
+        self.assertEqual(parse_file_output(raw, "a/app.js"), "let s = 'Görev ✓';\r\nrun();")
+
+    def test_content_is_returned_unchanged(self):
+        for content in ("x\n", "\n\nx", "  x  ", "x\n\n\n"):
+            with self.subTest(content=content):
+                self.assertEqual(parse_file_output(file_answer("app.js", content), "app.js"), content)
+
+    def test_cut_off_answer(self):
+        whole = file_answer("app.js", JS)
+        for cut in (len(whole) - 1, len(whole) - 12, 40):
+            with self.subTest(cut=cut):
+                self.assertTrue(self.rejected(whole[:cut], "cut off").truncated)
+
+    def test_other_problems_are_not_truncation(self):
+        good = file_answer("app.js", "run();")
+        for raw, part in (("", "empty"), (None, "must be a string"), ("run();", "must start with"),
+                          ("Here is the file:\n" + good, "must start with"), (good + "\nDone!", "text after"),
+                          ("```js\n" + good + "\n```", "must start with"),
+                          (file_answer("style.css", "a{}"), "Wrong file"),
+                          ("<<<FILE app.js>>>\nx\n<<<END FILE b.js>>>", "Wrong file"),
+                          (file_answer("app.js", "  \n"), "content is empty"),
+                          (file_answer("app.js", "```js\nrun();\n```"), "code fence"),
+                          (file_answer("app.js", "let s = '\ud800';"), "not valid UTF-8")):
+            with self.subTest(raw=str(raw)[:30]):
+                self.assertFalse(self.rejected(raw, part).truncated)
+
+    def test_second_file_in_the_answer(self):
+        self.rejected(file_answer("app.js", "run();\n<<<END FILE app.js>>>\n<<<FILE b.js>>>\nx"), "more marker lines")
+
+    def test_json_instead_of_code(self):
+        self.rejected('{"files": []}', "JSON mode")
+        self.rejected(file_answer("app.js", '{"content": "run();"}'), "JSON object")
+        self.assertEqual(parse_file_output(file_answer("data.json", '{"a": 1}'), "data.json"), '{"a": 1}')
+        self.assertEqual(parse_file_output(file_answer("app.js", "{ let a = 1; }"), "app.js"), "{ let a = 1; }")
+
+    def test_no_change_only_when_allowed(self):
+        raw = "<<<NO CHANGE app.js>>>"
+        self.assertIsNone(parse_file_output(raw, "app.js", allow_no_change=True))
+        self.rejected(raw, "must start with")
+        self.rejected("<<<NO CHANGE b.js>>>", "must start with", allow_no_change=True)
+
+    def test_instructions_match_the_parser(self):
+        text = output_instructions("app.js")
+        self.assertEqual(requested_path(text), "app.js")
+        self.assertIn("<<<END FILE app.js>>>", text)
+        self.assertNotIn("NO CHANGE", text)
+        self.assertIn("<<<NO CHANGE app.js>>>", output_instructions("app.js", allow_no_change=True))
+
+
+class TestGenerateFile(unittest.TestCase):
+    GOOD = file_answer("app.js", "good();")
+
+    def run_with(self, *answers, **kwargs):
+        self.llm = mock.Mock(side_effect=list(answers))
+        return generate_file(self.llm, "PROMPT", "app.js", **kwargs)
+
+    def prompt(self, call):
+        return self.llm.call_args_list[call].args[0]
+
+    def test_valid_answer_needs_one_call(self):
+        self.assertEqual(self.run_with(self.GOOD), "good();")
+        self.llm.assert_called_once_with("PROMPT")
+
+    def test_invalid_then_valid(self):
+        self.assertEqual(self.run_with("sorry", self.GOOD), "good();")
+        self.assertTrue(self.prompt(1).startswith("PROMPT"))
+        self.assertIn("YOUR PREVIOUS RESPONSE WAS REJECTED:\n- The answer must start with", self.prompt(1))
+        self.assertNotIn("clearly shorter", self.prompt(1))
+
+    def test_cut_off_retry_asks_for_shorter_code(self):
+        self.run_with(self.GOOD[:-5], self.GOOD)
+        self.assertIn("cut off", self.prompt(1))
+        self.assertIn("clearly shorter", self.prompt(1))
+
+    def test_two_invalid_answers(self):
+        with self.assertRaises(FileGenerationError) as ctx:
+            self.run_with("bad", self.GOOD[:-5], self.GOOD)
+        self.assertEqual(self.llm.call_count, 2)
+        for part in ("app.js: output was still invalid after one retry", "cut off", "first attempt: The answer must"):
+            self.assertIn(part, str(ctx.exception))
+
+    def test_failed_call_is_not_retried(self):
+        with self.assertRaises(FileGenerationError) as ctx:
+            self.run_with(ConnectionError("quota"), self.GOOD)
+        self.assertEqual(self.llm.call_count, 1)
+        self.assertEqual(str(ctx.exception), "LLM call failed: quota")
+        self.assertIsInstance(ctx.exception.__cause__, ConnectionError)
+
+    def test_failed_call_during_retry_keeps_both_errors(self):
+        with self.assertRaises(FileGenerationError) as ctx:
+            self.run_with("bad", TimeoutError("slow"))
+        self.assertIn("LLM call failed: slow (during the retry; first attempt: The answer must", str(ctx.exception))
+        self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
+
+    # check() findings
+
+    def checked(self, findings, *answers):
+        """findings: {content: [Finding, ...]}"""
+        return self.run_with(*[a if isinstance(a, Exception) else file_answer("app.js", a) for a in answers],
+                             check=lambda content: findings.get(content, []))
+
+    def test_finding_is_fixed_by_the_retry(self):
+        self.assertEqual(self.checked({"v1": [Finding("no id x")]}, "v1", "v2"), "v2")
+        self.assertIn("- no id x", self.prompt(1))
+        self.assertIn("YOUR PREVIOUS VERSION OF app.js:\nv1", self.prompt(1))
+
+    def test_required_finding_left_is_an_error(self):
+        must = [Finding("test id missing", required=True)]
+        with self.assertRaises(FileGenerationError) as ctx:
+            self.checked({"v1": must, "v2": must}, "v1", "v2")
+        self.assertIn("test id missing", str(ctx.exception))
+        self.assertEqual(self.llm.call_count, 2)
+
+    def test_optional_finding_left_is_logged_and_accepted(self):
+        maybe, two = [Finding("maybe")], [Finding("maybe"), Finding("other")]
+        for findings, expected in (({"v1": maybe, "v2": maybe}, "v2"), ({"v1": maybe, "v2": two}, "v1"),
+                                   ({"v1": maybe, "v2": [Finding("must", required=True)]}, "v1")):
+            with self.subTest(findings=findings), self.assertLogs("agents.file_generation", "WARNING") as logs:
+                self.assertEqual(self.checked(findings, "v1", "v2"), expected)
+            self.assertIn("maybe", logs.output[0])
+
+    def test_usable_first_version_survives_a_failed_retry(self):
+        maybe = {"v1": [Finding("maybe")]}
+        with self.assertLogs("agents.file_generation", "WARNING"):
+            self.assertEqual(self.checked(maybe, "v1", TimeoutError("slow")), "v1")
+        with self.assertLogs("agents.file_generation", "WARNING"):
+            self.llm = mock.Mock(side_effect=[file_answer("app.js", "v1"), "garbage"])
+            self.assertEqual(generate_file(self.llm, "P", "app.js", check=lambda c: maybe.get(c, [])), "v1")
+
+    def test_no_change(self):
+        self.assertIsNone(self.run_with("<<<NO CHANGE app.js>>>", allow_no_change=True))
+
+    def test_long_problem_list_is_shortened(self):
+        self.checked({"v1": [Finding("x" * 9000)]}, "v1", "v2")
+        self.assertLess(len(self.prompt(1)), 2500)
+
+    def test_text_mode_is_used_for_every_call_when_core_llm_has_it(self):
+        active, seen = [], []
+
+        @contextlib.contextmanager
+        def text_mode():
+            active.append(1)
+            try:
+                yield
+            finally:
+                active.pop()
+
+        answers = iter(["bad", self.GOOD])
+
+        def llm(prompt):
+            seen.append(len(active))
+            return next(answers)
+
+        with mock.patch.object(fg.shared_llm, "text_mode", text_mode, create=True):
+            generate_file(llm, "PROMPT", "app.js")
+        self.assertEqual((seen, active), ([1, 1], []))
+
+
+class TestInterfaceAndTestIds(unittest.TestCase):
+    def status(self, js="", html=""):
+        return test_id_status([f("index.html", html), f("app.js", js)], ["add-btn"])["add-btn"]
+
+    def test_html(self):
+        found = file_interface("index.html", """<link rel="stylesheet" href="style.css">
+            <!-- <p id="old" data-testid="old"> --><main id=app class="page wide"><b data-testid='x-y'></b></main>
+            <script>document.getElementById("app").className = "ready";</script><script src="app.js"></script>""")
+        self.assertEqual((found.ids, found.classes, found.test_ids), ({"app"}, {"page", "wide", "ready"}, {"x-y"}))
+        self.assertEqual((found.scripts, found.stylesheets, found.id_lookups), (["app.js"], ["style.css"], {"app"}))
+
+    def test_js_and_css(self):
+        found = file_interface("app.js", "function save(a, b) {}\nel.id = 'row';\nel.classList.add('open', 'on');\n"
+                                         "document.querySelector('#list');")
+        self.assertEqual((found.ids, found.classes, found.id_lookups), ({"row"}, {"open", "on"}, {"list"}))
+        self.assertEqual(found.functions, ["save(a, b)"])
+        css = file_interface("style.css", "/* .no */ .card:hover, a.b { margin: .5rem } @media (x) { .wide { top: 0 } }")
+        self.assertEqual(css.classes, {"card", "b", "wide"})
+
+    def test_present(self):
+        for js in ("b.setAttribute('data-testid', 'add-btn')", 'b.dataset.testid = "add-btn";',
+                   "x = { 'data-testid': 'add-btn' }", "b['data-testid'] = `add-btn`",
+                   "t = '<b data-testid=\"add-btn\">'", 't = "<b data-testid=\\"add-btn\\">"'):
+            with self.subTest(js=js):
+                self.assertEqual(self.status(js), "present")
+        self.assertEqual(self.status(html="<b data-testid=add-btn>"), "present")
+
+    def test_uncertain_is_not_an_error(self):
+        for js in ("const b = make('button', 'add-btn');", "const IDS = { add: 'add-btn' };",
+                   "b.setAttribute('data-testid', `${name}-btn`);", "b.dataset.testid = name + '-btn';"):
+            with self.subTest(js=js):
+                self.assertEqual(self.status(js), "uncertain")
+                self.assertEqual(test_id_findings([f("app.js", js)], ["add-btn"]), [])
+
+    def test_missing_is_a_required_finding(self):
+        for js in ("", "document.getElementById('add-btn').focus();", "b.className = 'add-btn';",
+                   "b.classList.add('add-btn');", "document.querySelector('.add-btn');"):
+            with self.subTest(js=js):
+                self.assertEqual(self.status(js, '<button id="add-btn" class="add-btn">'), "missing")
+        (finding,) = test_id_findings([f("app.js")], ["add-btn"])
+        self.assertTrue(finding.required)
+        self.assertIn('data-testid="add-btn"', finding.message)
+
+
+class TestLinksAndLookups(unittest.TestCase):
+    def test_links(self):
+        html = ('<link rel="stylesheet" href="../css/style.css?v=1"><link rel="icon" href="data:,">'
+                '<script src="./page.js"></script><a href="other.html">x</a>')
+        planned = ["pages/a.html", "css\\style.css", "pages/page.js"]
+        self.assertEqual(link_findings("pages/a.html", html, planned), [])
+        self.assertEqual(unused_file_findings([f("pages/a.html", html)], planned), [])
+        for bad in ("https://cdn.example/x.js", "//cdn.example/x.js", "missing.js", "../../x.js"):
+            with self.subTest(bad=bad):
+                (finding,) = link_findings("pages/a.html", f'<script src="{bad}"></script>', planned)
+                self.assertFalse(finding.required)
+
+    def test_unused_files(self):
+        planned = ["index.html", "style.css", "app.js", "data.json"]
+        messages = [x.message for x in unused_file_findings([f("index.html", "<p>")], planned)]
+        self.assertEqual(len(messages), 2)
+        module = f("index.html", '<link rel="stylesheet" href="style.css"><script type="module" src="app.js"></script>')
+        self.assertEqual(unused_file_findings([module], planned + ["util.js"]), [])  # may be imported
+
+    def test_id_lookups(self):
+        js = "document.getElementById('list'); document.getElementById('nope'); document.querySelector('#made');" \
+             "document.querySelector('#a .b'); x.id = 'made';"
+        (finding,) = id_lookup_findings("app.js", js, [f("index.html", '<ul id="list">')])
+        self.assertIn("'nope'", finding.message)
+        self.assertFalse(finding.required)
+
+
+class TestOrderAndContext(unittest.TestCase):
+    def test_order(self):
+        plan = [f("style.css"), f("app.js"), f("about.html"), f("data.json"), f("index.html")]
+        self.assertEqual(generation_order(plan), ["index.html", "about.html", "app.js", "data.json", "style.css"])
+
+    def test_depends_on_orders_files_of_one_kind(self):
+        plan = [dict(f("app.js"), depends_on=["./store.js", "index.html"]), f("store.js"),
+                dict(f("index.html"), depends_on=["app.js", "unknown.js", 3]), f("style.css")]
+        self.assertEqual(generation_order(plan), ["index.html", "store.js", "app.js", "style.css"])
+        self.assertEqual(fg.dependencies(plan)["index.html"], ["app.js"])
+
+    def test_cycle_and_bad_values_do_not_block(self):
+        plan = [dict(f("a.js"), depends_on=["b.js", "a.js"]), dict(f("b.js"), depends_on=["a.js"]),
+                dict(f("c.js"), depends_on="a.js")]
+        self.assertEqual(generation_order(plan), ["c.js", "a.js", "b.js"])
+
+    def test_context_by_kind(self):
+        files = [f("index.html", '<main id="app" class="page"></main><script src="app.js"></script>'),
+                 f("about.html", '<p id="about">text of about</p>'), f("app.js", "function go() { secret(); }")]
+        js = build_context("app.js", files)
+        self.assertIn("=== index.html ===", js)
+        self.assertNotIn("=== app.js", js)
+        css = build_context("style.css", files)
+        self.assertIn("=== app.js (names only) ===\nfunctions: go()", css)
+        self.assertNotIn("secret", css)
+        self.assertEqual(build_context("index.html", []), "(none yet)")
+
+    def test_context_limit_keeps_the_most_important_files(self):
+        files = [f("index.html", '<p id="one">' + "a" * 500), f("page.html", '<script src="page.js"></script>' + "b" * 500),
+                 f("util.js", "function util() {}" + "c" * 500), f("store.js", "function store() {}" + "d" * 500)]
+        text = build_context("page.js", files, depends_on=["store.js"], max_chars=1200)
+        self.assertIn("=== page.html ===", text)
+        self.assertIn("=== store.js ===", text)
+        self.assertIn("=== index.html (names only) ===\nelement ids: one", text)
+        self.assertIn("=== util.js (names only) ===\nfunctions: util()", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

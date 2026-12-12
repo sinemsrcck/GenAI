@@ -1,3 +1,5 @@
+"""Tests for the Developer Agent: one raw file per LLM call. No real LLM is called."""
+
 import contextlib
 import datetime
 import io
@@ -11,12 +13,14 @@ from agents.developer import (
     DeveloperAgent,
     DeveloperAgentError,
     build_prompt,
-    build_retry_prompt,
+    check_file,
     load_prompt_template,
-    parse_response,
 )
+from core.schemas import validate_output
+from tests.file_llm import FileLLM, file_answer
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures" / "developer"
+ROOT = Path(__file__).resolve().parent.parent
+FIXTURES = ROOT / "tests" / "fixtures" / "developer"
 
 
 @contextlib.contextmanager
@@ -42,16 +46,25 @@ def load_fixture(name):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
-VALID_FILES = [
-    {"path": "index.html", "content": '<!DOCTYPE html><html><head><link rel="stylesheet" href="style.css"></head>'
-                                      '<body><script src="app.js"></script></body></html>'},
-    {"path": "style.css", "content": ".done { text-decoration: line-through; }"},
-    {"path": "app.js", "content": "document.addEventListener('DOMContentLoaded', () => {});"},
-]
-
-
-def response(files):
-    return json.dumps({"files": files})
+HTML = """<!DOCTYPE html>
+<html lang="en"><head><link rel="stylesheet" href="style.css"></head><body class="page">
+<form id="todo-form"><input id="todo-input" data-testid="todo-input" aria-label="Task">
+<button data-testid="add-btn">Add "now"</button></form>
+<ul id="todo-list" data-testid="todo-list"></ul><script src="app.js"></script></body></html>"""
+CSS = ".page { margin: 0; }\n.done::after { content: \"\\2713\"; }"
+JS = """const list = document.getElementById('todo-list');
+function addRow(text) {
+  const row = document.createElement('li');
+  row.className = 'row';
+  row.setAttribute('data-testid', 'todo-item');
+  for (const [tag, id] of [['input', 'todo-checkbox'], ['span', 'todo-text'], ['button', 'delete-btn']]) {
+    const el = document.createElement(tag);
+    el.setAttribute('data-testid', id);
+    row.append(el);
+  }
+  list.append(row);
+}"""
+FILES = [{"path": "index.html", "content": HTML}, {"path": "style.css", "content": CSS}, {"path": "app.js", "content": JS}]
 
 
 class DeveloperAgentTestBase(unittest.TestCase):
@@ -59,33 +72,67 @@ class DeveloperAgentTestBase(unittest.TestCase):
         self.requirements = load_fixture("requirements.json")
         self.architecture = load_fixture("architecture.json")
 
-    def run_agent(self, raw):
-        llm = mock.Mock(return_value=raw)
-        return DeveloperAgent(llm).run(self.requirements, self.architecture)
+    def run_agent(self, files=FILES, special=None, architecture=None):
+        self.llm = FileLLM(files, special)
+        return DeveloperAgent(self.llm).run(self.requirements, architecture or self.architecture)
 
-    def assert_rejected(self, raw, message_part):
+    def assert_fails(self, message_part, **kwargs):
         with self.assertRaises(DeveloperAgentError) as ctx:
-            self.run_agent(raw)
+            self.run_agent(**kwargs)
         self.assertIn(message_part, str(ctx.exception))
+        return ctx.exception
 
 
 class TestSuccess(DeveloperAgentTestBase):
-    def test_returns_parsed_files(self):
-        llm = mock.Mock(return_value=response(VALID_FILES))
-        files = DeveloperAgent(llm).run(self.requirements, self.architecture)
-        self.assertEqual(files, VALID_FILES)
-        llm.assert_called_once()
-        self.assertIsInstance(llm.call_args.args[0], str)
+    def test_one_call_per_file_and_unchanged_output_contract(self):
+        files = self.run_agent()
+        self.assertEqual(files, FILES)  # planned order, raw content unchanged
+        self.assertEqual(self.llm.requested, ["index.html", "app.js", "style.css"])
+        self.assertEqual(validate_output("files", files), files)
 
-    def test_file_order_does_not_matter(self):
-        files = self.run_agent(response(list(reversed(VALID_FILES))))
-        self.assertEqual({f["path"] for f in files}, {"index.html", "style.css", "app.js"})
-
-    def test_does_not_write_to_disk(self):
-        # The default prompt template is read from disk inside the guard, so reading is allowed.
+    def test_does_not_write_to_disk_or_change_the_input(self):
+        before = json.dumps([self.requirements, self.architecture])
         with block_disk_writes():
-            files = self.run_agent(response(VALID_FILES))
-        self.assertEqual(files, VALID_FILES)
+            self.run_agent()
+        self.assertEqual(json.dumps([self.requirements, self.architecture]), before)
+
+    def test_saved_example_app(self):
+        folder = ROOT / "examples" / "developer" / "todo" / "after"
+        files = [{"path": p, "content": (folder / p).read_text(encoding="utf-8")}
+                 for p in ("index.html", "style.css", "app.js")]
+        self.assertEqual(self.run_agent(files), files)
+        self.assertEqual(len(self.llm.prompts), 3)  # no false alarm in the consistency checks
+
+    def test_single_file_plan(self):
+        content = HTML.replace('<link rel="stylesheet" href="style.css">', f"<style>{CSS}</style>") \
+            .replace('<script src="app.js"></script>', f"<script>{JS}</script>")
+        files = [{"path": "index.html", "content": content}]
+        architecture = dict(self.architecture, files=[{"path": "index.html", "purpose": "Whole app."}])
+        self.assertEqual(self.run_agent(files, architecture=architecture), files)
+        (prompt,) = self.llm.prompts
+        for part in ("put the CSS in a <style> element", "put the JavaScript in a <script> element",
+                     "Data integrity:", "#800020", "This is the last code file"):
+            self.assertIn(part, prompt)
+
+    def test_several_pages_and_scripts_follow_depends_on(self):
+        page = '<title>{0}</title><nav class="nav"><a href="{1}">x</a></nav><p id="{0}" data-testid="{0}-id"></p>' \
+               '<link rel="stylesheet" href="css/style.css"><script src="js/store.js"></script><script src="js/{0}.js"></script>'
+        files = [
+            {"path": "css/style.css", "content": ".nav { gap: 1rem; }"},
+            {"path": "js/index.js", "content": "document.getElementById('index').textContent = load();"},
+            {"path": "js/store.js", "content": "function load() { return 1; }"},
+            {"path": "js/books.js", "content": "document.getElementById('books').textContent = load();"},
+            {"path": "books.html", "content": page.format("books", "index.html")},
+            {"path": "index.html", "content": page.format("index", "books.html")},
+        ]
+        architecture = dict(self.architecture, test_ids={"a": "index-id", "b": "books-id"}, files=[
+            dict({"path": f["path"], "purpose": "x"},
+                 **({"depends_on": ["js/store.js"]} if f["path"] in ("js/index.js", "js/books.js") else {}))
+            for f in files])
+        self.assertEqual(self.run_agent(files, architecture=architecture), files)
+        self.assertEqual(self.llm.requested,
+                         ["index.html", "books.html", "js/store.js", "js/index.js", "js/books.js", "css/style.css"])
+        self.assertIn("=== js/store.js ===\nfunction load()", self.llm.prompts[4])
 
 
 class TestDiskWriteGuard(unittest.TestCase):
@@ -118,202 +165,134 @@ class TestDiskWriteGuard(unittest.TestCase):
 class TestPrompt(DeveloperAgentTestBase):
     def setUp(self):
         super().setUp()
-        self.prompt = build_prompt(self.requirements, self.architecture)
+        self.run_agent()
+        self.html, self.js, self.css = self.llm.prompts
 
-    def test_contains_requirements(self):
-        self.assertIn(self.requirements["id"], self.prompt)
-        self.assertIn(self.requirements["description"], self.prompt)
-        for criterion in self.requirements["acceptance_criteria"]:
-            self.assertIn(criterion["id"], self.prompt)
-            self.assertIn(criterion["text"], self.prompt)
+    def test_every_prompt_has_the_task_data(self):
+        for prompt in self.llm.prompts:
+            self.assertTrue(prompt.startswith("You are the Developer Agent"))
+            self.assertIn(self.requirements["description"], prompt)
+            self.assertIn(self.architecture["design"]["storage_key"], prompt)
+            for criterion in self.requirements["acceptance_criteria"]:
+                self.assertIn(criterion["text"], prompt)
+            self.assertIn("No JSON, no escaping", prompt)
+            self.assertNotIn("{{", prompt)
 
-    def test_contains_architecture(self):
-        for entry in self.architecture["files"]:
-            self.assertIn(entry["path"], self.prompt)
-        self.assertIn(self.architecture["design"]["storage_key"], self.prompt)
+    def test_later_files_see_the_earlier_ones(self):
+        self.assertIn("(none yet)", self.html)
+        self.assertIn(HTML, self.js)
+        self.assertIn(HTML, self.css)
+        self.assertNotIn(JS, self.css)
+        self.assertIn("functions: addRow(text)", self.css)
+        self.assertIn("Classes used so far: page, row.", self.css)
 
-    def test_contains_test_ids(self):
-        for name, value in self.architecture["test_ids"].items():
-            self.assertIn(f"- {name}: {value}", self.prompt)
+    def test_open_test_ids_are_listed_for_the_script(self):
+        rule = self.js[self.js.index("Not set yet"):]
+        for value in ("todo-item", "todo-text", "todo-checkbox", "delete-btn"):
+            self.assertIn(f": {value}\n", rule)
+        self.assertNotIn("task_input: todo-input", rule)
 
-    def test_no_placeholders_left(self):
-        self.assertNotIn("{{", self.prompt)
+    def test_rules_are_sent_only_where_they_apply(self):
+        for text, owner in (("#800020", self.css), ("prefers-reduced-motion", self.css), ("Data integrity:", self.js),
+                            ("never with innerHTML", self.js), ("<!DOCTYPE html>, the lang attribute", self.html)):
+            for prompt in self.llm.prompts:
+                with self.subTest(text=text):
+                    self.assertEqual(text in prompt, prompt is owner)
 
-    def test_file_linking_rule_supports_single_file_plans(self):
-        self.assertIn("If ARCHITECTURE.files contains separate CSS or JavaScript files", self.prompt)
-        self.assertIn("put the CSS in a <style> element and the JavaScript in a <script> element", self.prompt)
-        self.assertIn("Never link to or create a file that is not in ARCHITECTURE.files.", self.prompt)
-        self.assertIn("Create exactly the files listed in ARCHITECTURE.files", self.prompt)
-        self.assertNotIn("index.html must load the CSS file", self.prompt)
+    def test_general_rules_from_the_library_audit(self):
+        for text in ("Reject an edit that contradicts existing records", "Never delete or orphan related records silently",
+                     "show exactly the parts that belong to it", "one bad record break the page",
+                     "Do not use alert(), confirm() or prompt()", "keep Tab inside it"):
+            self.assertIn(text, self.js)
+        for text in ("no two blocks may touch by accident", "larger than its container on a 320px screen"):
+            self.assertIn(text, self.css)
+        self.assertIn("<select> for a choice from a list", self.html)
+        rules = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "prompts").glob("developer*.txt")).lower()
+        for word in ("library", "book", "borrow", "athenaeum"):  # general rules only
+            self.assertNotIn(word, rules.replace("frameworks, libraries", ""))
 
-    def test_single_file_architecture(self):
-        architecture = dict(self.architecture, files=[{"path": "index.html", "purpose": "Whole app."}])
-        single = [{"path": "index.html", "content": "<!DOCTYPE html><html><head><style>body{margin:0}</style>"
-                                                    "</head><body><script>let tasks = [];</script></body></html>"}]
-        llm = mock.Mock(return_value=response(single))
-        self.assertEqual(DeveloperAgent(llm).run(self.requirements, architecture), single)
-        prompt = llm.call_args.args[0]
-        self.assertIn('"path": "index.html"', prompt)
-        self.assertNotIn('"path": "style.css"', prompt)
-        # Files outside the single-file plan are still rejected.
-        llm.return_value = response(single + [{"path": "style.css", "content": "body{}"}])
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            DeveloperAgent(llm).run(self.requirements, architecture)
-        self.assertIn("File not in architecture plan: 'style.css'", str(ctx.exception))
+    def test_design_rules_kept(self):
+        for text in ("#DDF3E8", "#800020", "#590016", "#F5EBDD", "#C4E8D5", "#FAF1E5", "#F0E4D4", "#52705F", "#292929",
+                     "take priority over these defaults", ":focus-visible", "4.5:1", "320px"):
+            self.assertIn(text, self.css)
+        self.assertIn("not one template for every app", self.html)
+        self.assertIn("from the app's real state", self.html)
 
-    def test_design_guidelines_in_prompt(self):
-        for color in ("#DDF3E8", "#800020", "#F5EBDD", "#C4E8D5", "#FAF1E5", "#F0E4D4", "#52705F"):
-            self.assertIn(color, self.prompt)
-        self.assertIn("Design preferences stated in REQUIREMENTS", self.prompt)
-        self.assertIn("take priority over the defaults", self.prompt)
-        self.assertIn("Design never overrides rules 1-9", self.prompt)
-        self.assertIn("do not force one template on every app", self.prompt)
-        self.assertIn("must be computed from the app's real state", self.prompt)
+    def test_custom_template_and_unknown_marker(self):
+        build = lambda template: build_prompt(self.requirements, self.architecture, "app.js", template=template)  # noqa: E731
+        self.assertEqual(build("T: {{FILE_PATH}} {{OTHER}}"), "T: app.js {{OTHER}}")
 
-    def test_json_escaping_example_in_prompt(self):
-        self.assertIn("write every double quote as \\\"", self.prompt)
-        self.assertIn("also inside JavaScript strings, template literals and HTML attributes", self.prompt)
-        source = 'label.textContent = `Mark task "${task.text}" as done`;'
-        self.assertIn("\n  " + source + "\n", self.prompt)
-        # The escaped form shown in the prompt is exactly what JSON requires for that line.
-        self.assertIn("\n  " + json.dumps(source)[1:-1] + "\n", self.prompt)
-        self.assertNotIn("{{", self.prompt)  # ${...} in the example is not taken for a placeholder
-
-    def test_prompt_sent_to_llm(self):
-        llm = mock.Mock(return_value=response(VALID_FILES))
-        DeveloperAgent(llm).run(self.requirements, self.architecture)
-        llm.assert_called_once_with(self.prompt)
-
-    def test_custom_template(self):
-        prompt = build_prompt(self.requirements, self.architecture, template="T: {{TEST_IDS}}")
-        self.assertTrue(prompt.startswith("T: - task_input: todo-input"))
-
-    def test_invalid_architecture_rejected(self):
-        with self.assertRaises(DeveloperAgentError):
-            build_prompt(self.requirements, {"files": []})
-        with self.assertRaises(DeveloperAgentError):
-            build_prompt(self.requirements, dict(self.architecture, test_ids=["x"]))
+    def test_markers_in_data_are_kept_literally(self):
+        requirements = dict(self.requirements, description="Show {{ARCHITECTURE}} as text.")
+        prompt = build_prompt(requirements, self.architecture, "app.js", [{"path": "index.html", "content": "{{FILE_RULES}}"}])
+        self.assertIn("Show {{ARCHITECTURE}} as text.", prompt)
+        self.assertIn("=== index.html ===\n{{FILE_RULES}}\n", prompt)
 
 
-class TestInvalidJson(DeveloperAgentTestBase):
-    def test_not_json(self):
-        self.assert_rejected("Here is your app!", "not valid JSON")
+class TestRetry(DeveloperAgentTestBase):
+    """Only the bad file is requested again, at most once."""
 
-    def test_markdown_fenced_json(self):
-        self.assert_rejected("```json\n" + response(VALID_FILES) + "\n```", "not valid JSON")
+    def test_cut_off_file(self):
+        self.assertEqual(self.run_agent(special={"app.js": [file_answer("app.js", JS)[:-30]]}), FILES)
+        self.assertEqual(self.llm.requested, ["index.html", "app.js", "app.js", "style.css"])
+        self.assertIn("clearly shorter", self.llm.prompts[2])
 
-    def test_empty_string(self):
-        self.assert_rejected("", "not valid JSON")
+    def test_every_file_has_its_own_retry(self):
+        self.assertEqual(self.run_agent(special={f["path"]: ["bad"] for f in FILES}), FILES)
+        self.assertEqual(len(self.llm.prompts), 6)
 
-    def test_non_string_response(self):
-        self.assert_rejected(None, "must be a string")
+    def test_second_invalid_answer_stops_the_run(self):
+        error = self.assert_fails("app.js: output was still invalid after one retry",
+                                  special={"app.js": ["bad", '{"files": []}']})
+        self.assertIn("JSON mode", str(error))
+        self.assertEqual(self.llm.requested, ["index.html", "app.js", "app.js"])
+        self.assertEqual(error.failed_path, "app.js")
+        self.assertEqual(error.completed_files, [FILES[0]])
 
+    def test_llm_failure_is_not_retried(self):
+        error = self.assert_fails("LLM call failed: quota", special={"app.js": [ConnectionError("quota")]})
+        self.assertIsInstance(error.__cause__, ConnectionError)
+        self.assertEqual(self.llm.requested, ["index.html", "app.js"])
 
-class TestFieldValidation(DeveloperAgentTestBase):
-    def test_top_level_not_object(self):
-        self.assert_rejected(json.dumps(VALID_FILES), "JSON object")
-
-    def test_missing_files_key(self):
-        self.assert_rejected(json.dumps({"output": VALID_FILES}), "missing the 'files' key")
-
-    def test_files_not_list(self):
-        self.assert_rejected(json.dumps({"files": {"index.html": "x"}}), "'files' must be a list")
-
-    def test_entry_not_object(self):
-        self.assert_rejected(response(["index.html"]), "files[0] must be an object")
-
-    def test_missing_path(self):
-        files = [{"content": "x"}] + VALID_FILES[1:]
-        self.assert_rejected(response(files), "missing the 'path' field")
-
-    def test_missing_content(self):
-        files = [{"path": "index.html"}] + VALID_FILES[1:]
-        self.assert_rejected(response(files), "missing the 'content' field")
-
-    def test_path_wrong_type(self):
-        files = [{"path": 1, "content": "x"}] + VALID_FILES[1:]
-        self.assert_rejected(response(files), "files[0].path must be a string")
-
-    def test_content_wrong_type(self):
-        files = [{"path": "index.html", "content": ["<html>"]}] + VALID_FILES[1:]
-        self.assert_rejected(response(files), "files[0].content must be a string")
-
-    def test_empty_path(self):
-        files = [{"path": "  ", "content": "x"}] + VALID_FILES[1:]
-        self.assert_rejected(response(files), "path is empty")
+    def test_llm_failure_during_the_retry_keeps_both_errors(self):
+        error = self.assert_fails("LLM call failed: slow (during the retry", special={"index.html": ["bad", TimeoutError("slow")]})
+        self.assertIn("first attempt: The answer must start with", str(error))
+        self.assertIsInstance(error.__cause__, TimeoutError)
+        self.assertEqual(error.completed_files, [])
 
 
-class TestFileSet(DeveloperAgentTestBase):
-    def test_missing_file(self):
-        self.assert_rejected(response(VALID_FILES[:2]), "Missing files from architecture plan: app.js")
+class TestConsistency(DeveloperAgentTestBase):
+    NO_DELETE = file_answer("app.js", JS.replace("['button', 'delete-btn']", "['button', 'todo-text']"))
 
-    def test_empty_files_list(self):
-        self.assert_rejected(response([]), "Missing files")
+    def test_missing_test_id_is_fixed_by_the_retry(self):
+        self.assertEqual(self.run_agent(special={"app.js": [self.NO_DELETE]}), FILES)
+        self.assertIn('- No element gets data-testid="delete-btn"', self.llm.prompts[2])
 
-    def test_duplicate_file(self):
-        self.assert_rejected(response(VALID_FILES + [VALID_FILES[0]]), "Duplicate file")
+    def test_missing_test_id_after_the_retry_is_an_error(self):
+        error = self.assert_fails('data-testid="delete-btn"', special={"app.js": [self.NO_DELETE] * 2})
+        self.assertEqual(error.failed_path, "app.js")
 
-    def test_unexpected_file(self):
-        extra = {"path": "server.py", "content": "print('hi')"}
-        self.assert_rejected(response(VALID_FILES + [extra]), "not in architecture plan")
+    def test_test_ids_passed_to_a_helper_are_accepted(self):
+        # JS above sets three ids through a variable: the scan is unsure, so there is no retry.
+        self.run_agent()
+        self.assertEqual(len(self.llm.prompts), 3)
 
+    def test_unknown_id_lookup_gets_one_retry_but_is_not_fatal(self):
+        bad = file_answer("app.js", JS + "\ndocument.getElementById('nope');")
+        self.assertEqual(self.run_agent(special={"app.js": [bad]}), FILES)
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            files = self.run_agent(special={"app.js": [bad, bad]})
+        self.assertIn("nope", files[2]["content"])
+        self.assertIn("nope", logs.output[0])
 
-class TestUnsafePaths(DeveloperAgentTestBase):
-    def check(self, path, message_part):
-        files = VALID_FILES + [{"path": path, "content": "x"}]
-        self.assert_rejected(response(files), message_part)
-
-    def test_posix_absolute(self):
-        self.check("/etc/passwd", "absolute path")
-
-    def test_windows_absolute(self):
-        self.check("C:\\Windows\\system.ini", "absolute path")
-
-    def test_windows_drive_relative(self):
-        self.check("C:app.js", "absolute path")
-
-    def test_unc_path(self):
-        self.check("\\\\server\\share\\app.js", "absolute path")
-
-    def test_traversal_posix(self):
-        self.check("../outside.js", "path traversal")
-
-    def test_traversal_nested(self):
-        self.check("assets/../../outside.js", "path traversal")
-
-    def test_traversal_windows(self):
-        self.check("..\\outside.js", "path traversal")
+    def test_page_links(self):
+        check = lambda html: [f.message for f in check_file(self.architecture, "index.html", html, [])]  # noqa: E731
+        self.assertEqual(check(HTML), [])
+        self.assertIn("'https://cdn.example/x.js'", check(HTML + '<script src="https://cdn.example/x.js"></script>')[0])
+        self.assertIn("No page loads 'style.css'", check(HTML.replace("<link", "<meta"))[0])
 
 
-class TestEmptyContent(DeveloperAgentTestBase):
-    def test_empty_content(self):
-        files = [{"path": "index.html", "content": ""}] + VALID_FILES[1:]
-        self.assert_rejected(response(files), "File content is empty: 'index.html'")
-
-    def test_whitespace_content(self):
-        files = VALID_FILES[:2] + [{"path": "app.js", "content": "  \n\t"}]
-        self.assert_rejected(response(files), "File content is empty: 'app.js'")
-
-
-class TestLLMFailure(DeveloperAgentTestBase):
-    def test_llm_exception_wrapped(self):
-        llm = mock.Mock(side_effect=TimeoutError("request timed out"))
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            DeveloperAgent(llm).run(self.requirements, self.architecture)
-        self.assertIn("LLM call failed: request timed out", str(ctx.exception))
-        self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
-
-
-class TestParseResponseDirect(DeveloperAgentTestBase):
-    def test_parse_response_valid(self):
-        self.assertEqual(parse_response(response(VALID_FILES), self.architecture), VALID_FILES)
-
-
-# --- Regression tests for the technical audit findings ---
-
-class TestPathSafetyHardening(DeveloperAgentTestBase):
-    """Finding 1: Windows/POSIX path safety for LLM output and architecture paths."""
-
+class TestInvalidInput(DeveloperAgentTestBase):
     UNSAFE_PATHS = {
         "\\app.js": "absolute path",
         "\\\\?\\C:\\app.js": "absolute path",
@@ -333,264 +312,66 @@ class TestPathSafetyHardening(DeveloperAgentTestBase):
         "...": "ending with a space or dot",
     }
 
-    def test_unsafe_llm_paths_rejected(self):
-        for path, message in self.UNSAFE_PATHS.items():
-            with self.subTest(path=path):
-                self.assert_rejected(response(VALID_FILES + [{"path": path, "content": "x"}]), message)
-
     def test_unsafe_architecture_paths_rejected(self):
-        for path, message in dict(self.UNSAFE_PATHS, **{"../app.js": "path traversal",
-                                                      "/app.js": "absolute path"}).items():
+        for path, message in dict(self.UNSAFE_PATHS, **{"../app.js": "path traversal", "..\\app.js": "path traversal",
+                                                      "a/../../app.js": "path traversal", "/app.js": "absolute path",
+                                                      "C:app.js": "absolute path", "app\udc80.js": "not valid UTF-8",
+                                                      " ": "non-empty string"}).items():
             with self.subTest(path=path):
-                architecture = dict(self.architecture, files=[{"path": "index.html"}, {"path": path}])
-                llm = mock.Mock(return_value=response(VALID_FILES))
-                with self.assertRaises(DeveloperAgentError) as ctx:
-                    DeveloperAgent(llm).run(self.requirements, architecture)
-                self.assertIn("architecture.files[1].path", str(ctx.exception))
-                self.assertIn(message, str(ctx.exception))
-                self.assertNotIn("Missing files", str(ctx.exception))
-                llm.assert_not_called()
+                error = self.assert_fails(message, architecture=dict(
+                    self.architecture, files=[{"path": "index.html"}, {"path": path}]))
+                self.assertIn("architecture.files[1].path", str(error))
+                self.assertEqual(self.llm.prompts, [])
 
     def test_valid_relative_paths_still_accepted(self):
-        paths = ["index.html", "css/style.css", "js\\app.js", "assets/img.v2/console.js",
-                 "com10.js", "auxiliary.css", ".nojekyll", "./main.js"]
-        architecture = dict(self.architecture, files=[{"path": p} for p in paths])
+        paths = ["css/style.css", "js\\app.js", "assets/img.v2/console.js", "com10.js", "auxiliary.css", ".nojekyll", "./main.js"]
         files = [{"path": p, "content": "x"} for p in paths]
-        llm = mock.Mock(return_value=response(files))
-        self.assertEqual(DeveloperAgent(llm).run(self.requirements, architecture), files)
+        architecture = dict(self.architecture, files=[{"path": p} for p in paths], test_ids={})
+        self.assertEqual(self.run_agent(files, architecture=architecture), files)
+
+    def test_unusable_plans(self):
+        for changes, message in (({"files": []}, "non-empty list"), ({"files": ["index.html"]}, "files[0].path"),
+                                 ({"files": [{"path": "a.js"}, {"path": "./a.js"}]}, "twice"),
+                                 ({"test_ids": ["x"]}, "test_ids must be"), ({"test_ids": {"a": 1}}, "test_ids must be")):
+            with self.subTest(changes=changes):
+                self.assert_fails(message, architecture=dict(self.architecture, **changes))
+                self.assertEqual(self.llm.prompts, [])
+
+    def test_path_outside_the_plan(self):
+        with self.assertRaises(DeveloperAgentError) as ctx:
+            build_prompt(self.requirements, self.architecture, "server.py")
+        self.assertIn("File not in architecture plan", str(ctx.exception))
+
+    def test_wrong_file_in_the_answer(self):
+        other = file_answer("../evil.js", "x")
+        self.assert_fails("Wrong file: expected 'app.js', got '../evil.js'", special={"app.js": [other, other]})
 
 
 class TestErrorWrapping(DeveloperAgentTestBase):
-    """Finding 2: serialization, recursion and template read errors become DeveloperAgentError."""
-
-    def test_non_serializable_requirements(self):
-        requirements = dict(self.requirements, created=datetime.date(2026, 12, 1))
+    def build(self, requirements, architecture):
         with self.assertRaises(DeveloperAgentError) as ctx:
-            build_prompt(requirements, self.architecture)
-        self.assertIn("requirements cannot be serialized to JSON", str(ctx.exception))
-        self.assertIsInstance(ctx.exception.__cause__, TypeError)
+            build_prompt(requirements, architecture, "app.js")
+        return ctx.exception
 
-    def test_circular_architecture(self):
+    def test_input_that_is_not_json(self):
+        error = self.build(dict(self.requirements, created=datetime.date(2026, 12, 1)), self.architecture)
+        self.assertIn("requirements cannot be serialized to JSON", str(error))
+        self.assertIsInstance(error.__cause__, TypeError)
         architecture = dict(self.architecture)
         architecture["design"] = {"self": architecture}
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            build_prompt(self.requirements, architecture)
-        self.assertIn("architecture cannot be serialized to JSON", str(ctx.exception))
-        self.assertIsInstance(ctx.exception.__cause__, ValueError)
+        self.assertIsInstance(self.build(self.requirements, architecture).__cause__, ValueError)
+        self.assertIn("requirements must be a JSON object", str(self.build([], self.architecture)))
 
-    def test_deeply_nested_response(self):
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            self.run_agent("[" * 100000 + "]" * 100000)
-        self.assertIn("nested too deeply", str(ctx.exception))
-        self.assertIsInstance(ctx.exception.__cause__, RecursionError)
-
-    def test_missing_template_file(self):
+    def test_template_read_errors(self):
         with self.assertRaises(DeveloperAgentError) as ctx:
             load_prompt_template(FIXTURES / "does_not_exist.txt")
-        self.assertIn("Cannot read prompt template", str(ctx.exception))
         self.assertIsInstance(ctx.exception.__cause__, FileNotFoundError)
-
-    def test_template_not_utf8(self):
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / "bad.txt"
             bad.write_bytes(b"\xff\xfe\xfa")
             with self.assertRaises(DeveloperAgentError) as ctx:
                 load_prompt_template(bad)
         self.assertIsInstance(ctx.exception.__cause__, UnicodeDecodeError)
-
-
-class TestPlaceholderInjection(DeveloperAgentTestBase):
-    """Finding 3: markers are replaced in one pass; marker-like text in data is kept."""
-
-    def test_marker_in_requirements_kept_literal(self):
-        requirements = dict(self.requirements, description="Show {{TEST_IDS}} and {{ARCHITECTURE}} as text.")
-        prompt = build_prompt(requirements, self.architecture)
-        self.assertIn("Show {{TEST_IDS}} and {{ARCHITECTURE}} as text.", prompt)
-        self.assertEqual(prompt.count("- task_input: todo-input"), 1)
-
-    def test_marker_in_architecture_kept_literal(self):
-        architecture = dict(self.architecture, design={"notes": "{{REQUIREMENTS}}"})
-        prompt = build_prompt(self.requirements, architecture)
-        self.assertIn('"notes": "{{REQUIREMENTS}}"', prompt)
-        self.assertEqual(prompt.count(self.requirements["description"]), 1)
-
-    def test_unknown_marker_in_template_untouched(self):
-        self.assertEqual(build_prompt(self.requirements, self.architecture, template="{{OTHER}}"), "{{OTHER}}")
-
-
-class TestDuplicateJsonKeys(DeveloperAgentTestBase):
-    """Finding 4: duplicate keys are rejected at every nesting level."""
-
-    def test_duplicate_top_level_key(self):
-        raw = response(VALID_FILES)[:-1] + ', "files": []}'
-        self.assert_rejected(raw, "duplicate key: 'files'")
-
-    def test_duplicate_key_in_file_entry(self):
-        raw = response(VALID_FILES).replace('"path": "app.js"', '"path": "app.js", "path": "style.css"')
-        self.assert_rejected(raw, "duplicate key: 'path'")
-
-    def test_duplicate_key_deeply_nested(self):
-        raw = '{"files": [], "meta": {"a": {"b": 1, "b": 2}}}'
-        self.assert_rejected(raw, "duplicate key: 'b'")
-
-
-class TestInvalidJsonNumbers(DeveloperAgentTestBase):
-    """NaN/Infinity constants, out-of-range floats and over-long integers become DeveloperAgentError."""
-
-    def with_extra(self, literal):
-        return response(VALID_FILES)[:-1] + f', "meta": {{"value": {literal}}}}}'
-
-    def test_valid_extra_numbers_still_accepted(self):
-        self.assertEqual(self.run_agent(self.with_extra("[1, -2.5, 3e10]")), VALID_FILES)
-
-    def test_constants_rejected(self):
-        for literal in ("NaN", "Infinity", "-Infinity"):
-            with self.subTest(literal=literal):
-                self.assert_rejected(self.with_extra(literal), f"invalid constant: {literal}")
-
-    def test_float_overflow_rejected(self):
-        for literal in ("1e999", "-1e999"):
-            with self.subTest(literal=literal):
-                self.assert_rejected(self.with_extra(literal), "number out of range")
-
-    def test_overlong_integer_wrapped(self):
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            self.run_agent(self.with_extra("1" * 5000))
-        self.assertIn("could not be decoded", str(ctx.exception))
-        self.assertIsInstance(ctx.exception.__cause__, ValueError)
-
-    def test_duplicate_key_check_still_runs(self):
-        self.assert_rejected(self.with_extra("1")[:-1] + ', "meta": 2}', "duplicate key: 'meta'")
-
-
-class TestUtf8Validation(DeveloperAgentTestBase):
-    """Finding 5: content and paths that cannot be encoded as UTF-8 are rejected."""
-
-    def test_lone_surrogate_content(self):
-        files = VALID_FILES[:2] + [{"path": "app.js", "content": "let s = '\ud800';"}]
-        self.assert_rejected(response(files), "File content of 'app.js' is not valid UTF-8")
-
-    def test_lone_surrogate_path(self):
-        files = VALID_FILES + [{"path": "app\udc80.js", "content": "x"}]
-        self.assert_rejected(response(files), "files[3].path is not valid UTF-8")
-
-    def test_non_ascii_content_accepted(self):
-        files = VALID_FILES[:2] + [{"path": "app.js", "content": "alert('Görev eklendi ✓');"}]
-        self.assertEqual(self.run_agent(response(files))[2]["content"], "alert('Görev eklendi ✓');")
-
-
-class TestOutputRetry(DeveloperAgentTestBase):
-    """Invalid LLM output is retried exactly once with the validation error; LLM call failures are not."""
-
-    def run_with(self, *outputs):
-        llm = mock.Mock(side_effect=list(outputs))
-        return llm, (lambda: DeveloperAgent(llm).run(self.requirements, self.architecture))
-
-    def prompts(self, llm):
-        return [c.args[0] for c in llm.call_args_list]
-
-    def test_valid_first_output_makes_one_call(self):
-        llm, run = self.run_with(response(VALID_FILES))
-        self.assertEqual(run(), VALID_FILES)
-        self.assertEqual(llm.call_count, 1)
-
-    def test_broken_json_then_valid(self):
-        llm, run = self.run_with('{"files": [', response(VALID_FILES))
-        self.assertEqual(run(), VALID_FILES)
-        self.assertEqual(llm.call_count, 2)
-        first, second = self.prompts(llm)
-        self.assertTrue(second.startswith(first))  # same task, with the error appended
-        self.assertIn("YOUR PREVIOUS RESPONSE WAS REJECTED:\nLLM response is not valid JSON", second)
-        self.assertIn("one entry for every file in ARCHITECTURE.files", second)
-
-    def test_missing_file_then_valid(self):
-        llm, run = self.run_with(response(VALID_FILES[:2]), response(VALID_FILES))
-        self.assertEqual(run(), VALID_FILES)
-        self.assertEqual(llm.call_count, 2)
-        self.assertIn("Missing files from architecture plan: app.js", self.prompts(llm)[1])
-
-    def test_both_outputs_invalid(self):
-        llm, run = self.run_with("not json", response(VALID_FILES[:1]))
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            run()
-        self.assertEqual(llm.call_count, 2)
-        message = str(ctx.exception)
-        self.assertIn("still invalid after one retry", message)
-        self.assertIn("Missing files from architecture plan: style.css, app.js", message)
-        self.assertIn("first attempt: LLM response is not valid JSON", message)
-
-    def test_retry_is_not_repeated(self):
-        llm, run = self.run_with("bad", "bad", response(VALID_FILES))
-        with self.assertRaises(DeveloperAgentError):
-            run()
-        self.assertEqual(llm.call_count, 2)
-
-    def test_llm_call_failure_is_not_retried(self):
-        llm, run = self.run_with(ConnectionError("quota exceeded"), response(VALID_FILES))
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            run()
-        self.assertEqual(llm.call_count, 1)
-        self.assertEqual(str(ctx.exception), "LLM call failed: quota exceeded")
-        self.assertIsInstance(ctx.exception.__cause__, ConnectionError)
-
-    def test_llm_call_failure_during_retry(self):
-        llm, run = self.run_with("bad", TimeoutError("provider timeout"))
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            run()
-        self.assertEqual(llm.call_count, 2)
-        message = str(ctx.exception)
-        self.assertTrue(message.startswith("LLM call failed: provider timeout (during the retry; first attempt: "))
-        self.assertIn("first attempt: LLM response is not valid JSON", message)
-        self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
-
-    def test_provider_error_during_retry_keeps_validation_error(self):
-        # Live run case: first output had an unescaped quote, the retry call got HTTP 503.
-        broken = '{"files": [{"path": "app.js", "content": "x = `Mark task "${t}" as done`;"}]}'
-        llm, run = self.run_with(broken, RuntimeError("LLM endpoint returned HTTP 503. Attempts: 3."))
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            run()
-        self.assertEqual(llm.call_count, 2)  # no third call
-        message = str(ctx.exception)
-        self.assertIn("LLM call failed: LLM endpoint returned HTTP 503. Attempts: 3.", message)
-        self.assertIn("first attempt: LLM response is not valid JSON: Expecting ',' delimiter", message)
-        self.assertNotIn("still invalid after one retry", message)
-        self.assertIsInstance(ctx.exception.__cause__, RuntimeError)
-
-    def test_unescaped_quote_is_rejected_not_repaired(self):
-        broken = response(VALID_FILES).replace("() => {}", '() => { label.textContent = `Mark "${t}"`; }', 1)
-        broken = broken.replace('\\"${t}\\"', '"${t}"')
-        llm, run = self.run_with(broken, response(VALID_FILES))
-        self.assertEqual(run(), VALID_FILES)  # the second (valid) output is used, the first is not fixed up
-        self.assertEqual(llm.call_count, 2)
-        self.assertIn("LLM response is not valid JSON", self.prompts(llm)[1])
-
-    def test_invalid_input_makes_no_call(self):
-        llm, _ = self.run_with(response(VALID_FILES))
-        with self.assertRaises(DeveloperAgentError):
-            DeveloperAgent(llm).run(self.requirements, dict(self.architecture, files=[{"path": "../x.js"}]))
-        llm.assert_not_called()
-
-    def test_security_checks_apply_to_both_attempts(self):
-        unsafe = response(VALID_FILES + [{"path": "..\\evil.js", "content": "x"}])
-        llm, run = self.run_with(unsafe, unsafe)
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            run()
-        self.assertEqual(llm.call_count, 2)
-        self.assertIn("path traversal", str(ctx.exception))
-
-        for bad in (unsafe, response(VALID_FILES[:2] + [{"path": "app.js", "content": " "}]),
-                    response(VALID_FILES + [{"path": "server.py", "content": "x"}])):
-            with self.subTest(bad=bad[:60]):
-                llm, run = self.run_with(response(VALID_FILES), bad)
-                self.assertEqual(run(), VALID_FILES)  # a valid first answer is never replaced
-                self.assertEqual(llm.call_count, 1)
-
-    def test_retry_prompt_error_is_shortened(self):
-        error = DeveloperAgentError("File not in architecture plan: " + "x" * 5000)
-        prompt = build_retry_prompt("PROMPT", error)
-        self.assertTrue(prompt.startswith("PROMPT\n\nYOUR PREVIOUS RESPONSE WAS REJECTED:\n"))
-        self.assertLess(len(prompt), 1500)
-        self.assertIn("x...", prompt)
 
 
 if __name__ == "__main__":
