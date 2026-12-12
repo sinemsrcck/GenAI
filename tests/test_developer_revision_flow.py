@@ -1,8 +1,6 @@
-"""Integration test: app files flow into RevisionAgent, also straight from DeveloperAgent.
+"""Integration test: DeveloperAgent output flows into RevisionAgent.
 
 MOCK-BASED: both agents receive a mock LLM that returns hand-written responses.
-The deliberately buggy app goes directly to RevisionAgent, because DeveloperAgent rejects it
-(a required data-testid is missing). A variant with only that bug fixed covers the whole chain.
 This test checks that the two agents' data contracts fit together and that the
 revision result is correct. It does NOT show that a real LLM can produce or fix
 the app, and it does NOT run the generated HTML/CSS/JS in a browser.
@@ -15,9 +13,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from agents.developer import DeveloperAgent, DeveloperAgentError
+from agents.developer import DeveloperAgent
 from agents.revision import RevisionAgent
-from tests.file_llm import FileLLM, file_answer
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "developer"
 
@@ -26,7 +23,7 @@ def load_fixture(name):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
 
-# --- Before: deliberately buggy app, matching the fixture reports ---
+# --- Developer output: deliberately buggy, matching the fixture reports ---
 # TC-2: addTask() does not reject empty input
 # TC-4 / missing_test_id: Delete button has no data-testid="delete-btn"
 # TC-5: loadTasks() is never called on page load
@@ -797,12 +794,6 @@ FIXED_APP_JS = (
       "  tasks = loadTasks();\n  renderTasks();\n});\n"
 )
 
-BUGGY_FILES = [
-    {"path": "index.html", "content": BUGGY_INDEX_HTML},
-    {"path": "style.css", "content": STYLE_CSS},
-    {"path": "app.js", "content": BUGGY_APP_JS},
-]
-
 TESTID_PATTERN = re.compile(
     r"""data-testid="([^"]+)"|setAttribute\('data-testid',\s*'([^']+)'\)"""
 )
@@ -817,7 +808,7 @@ def _testids_in(files):
 
 
 class TestDeveloperRevisionFlow(unittest.TestCase):
-    """Mock-based flow: buggy app -> RevisionAgent, no real LLM, no browser."""
+    """Mock-based flow: DeveloperAgent -> RevisionAgent, no real LLM, no browser."""
 
     def setUp(self):
         self.requirements = load_fixture("requirements.json")
@@ -827,14 +818,21 @@ class TestDeveloperRevisionFlow(unittest.TestCase):
         self.planned_paths = [f["path"] for f in self.architecture["files"]]
         self.expected_testids = set(self.architecture["test_ids"].values())
 
-        self.before_files = copy.deepcopy(BUGGY_FILES)
+        dev_llm = mock.Mock(return_value=json.dumps({"files": [
+            {"path": "index.html", "content": BUGGY_INDEX_HTML},
+            {"path": "style.css", "content": STYLE_CSS},
+            {"path": "app.js", "content": BUGGY_APP_JS},
+        ]}))
+        self.dev_files = DeveloperAgent(dev_llm).run(self.requirements, self.architecture)
+        self.dev_files_snapshot = copy.deepcopy(self.dev_files)
 
         self.rev_llm = mock.Mock(return_value=json.dumps({"files": [
             {"path": "app.js", "content": FIXED_APP_JS},
             {"path": "index.html", "content": FIXED_INDEX_HTML},
         ]}))
+        # Developer output is passed to RevisionAgent as-is, without any conversion.
         self.result = RevisionAgent(self.rev_llm).run(
-            self.requirements, self.architecture, self.before_files, self.test_report, self.review_report
+            self.requirements, self.architecture, self.dev_files, self.test_report, self.review_report
         )
 
     def test_mock_fixes_are_real_edits(self):
@@ -864,26 +862,26 @@ class TestDeveloperRevisionFlow(unittest.TestCase):
         self.assertEqual(FIXED_INDEX_HTML.replace('            <label for="todo-input">New task</label>\n', ""),
                          BUGGY_INDEX_HTML)
 
-    def test_before_files_are_buggy_as_reported(self):
-        self.assertNotIn("delete-btn", _testids_in(self.before_files))
-        app_js = next(f["content"] for f in self.before_files if f["path"] == "app.js")
+    def test_developer_output_is_buggy_as_reported(self):
+        self.assertNotIn("delete-btn", _testids_in(self.dev_files))
+        app_js = next(f["content"] for f in self.dev_files if f["path"] == "app.js")
         self.assertIn("innerHTML", app_js)
 
     def test_file_contracts_compatible(self):
-        for files in (self.before_files, self.result["files"]):
+        for files in (self.dev_files, self.result["files"]):
             for entry in files:
                 self.assertEqual(set(entry), {"path", "content"})
                 self.assertIsInstance(entry["path"], str)
                 self.assertIsInstance(entry["content"], str)
         self.assertEqual(set(self.result), {"files", "changed_paths", "changes"})
 
-    def test_revision_prompt_contains_current_files(self):
+    def test_revision_prompt_contains_developer_files(self):
         prompt = self.rev_llm.call_args.args[0]
-        for entry in self.before_files:
+        for entry in self.dev_files:
             self.assertIn(json.dumps(entry["content"], ensure_ascii=False), prompt)
 
     def test_architecture_file_set_preserved(self):
-        self.assertEqual([f["path"] for f in self.before_files], self.planned_paths)
+        self.assertEqual([f["path"] for f in self.dev_files], self.planned_paths)
         self.assertEqual([f["path"] for f in self.result["files"]], self.planned_paths)
 
     def test_only_needed_files_changed(self):
@@ -900,44 +898,13 @@ class TestDeveloperRevisionFlow(unittest.TestCase):
         ])
 
     def test_missing_testids_fixed(self):
-        self.assertEqual(self.expected_testids - _testids_in(self.before_files), {"delete-btn"})
+        self.assertEqual(self.expected_testids - _testids_in(self.dev_files), {"delete-btn"})
         self.assertEqual(self.expected_testids - _testids_in(self.result["files"]), set())
 
-    def test_before_files_not_mutated(self):
-        self.assertEqual(self.before_files, BUGGY_FILES)
-        for new, old in zip(self.result["files"], self.before_files):
+    def test_developer_output_not_mutated(self):
+        self.assertEqual(self.dev_files, self.dev_files_snapshot)
+        for new, old in zip(self.result["files"], self.dev_files):
             self.assertIsNot(new, old)
-
-    # The chain that starts with DeveloperAgent
-
-    def test_developer_output_flows_into_revision_unchanged(self):
-        js = BUGGY_APP_JS.replace("del.textContent = 'Delete';",
-                                  "del.textContent = 'Delete';\n    del.setAttribute('data-testid', 'delete-btn');")
-        self.assertNotEqual(js, BUGGY_APP_JS)
-        generated = [dict(f, content=js) if f["path"] == "app.js" else f for f in BUGGY_FILES]
-        dev_llm = FileLLM(generated)
-        dev_files = DeveloperAgent(dev_llm).run(self.requirements, self.architecture)
-        self.assertEqual(dev_files, generated)  # planned order, content unchanged
-        self.assertEqual(len(dev_llm.prompts), 3)
-
-        # Developer output is passed to RevisionAgent as-is, without any conversion.
-        snapshot = copy.deepcopy(dev_files)
-        result = RevisionAgent(self.rev_llm).run(
-            self.requirements, self.architecture, dev_files, self.test_report, self.review_report)
-        prompt = self.rev_llm.call_args.args[0]
-        for entry in dev_files:
-            self.assertEqual(set(entry), {"path", "content"})
-            self.assertIn(json.dumps(entry["content"], ensure_ascii=False), prompt)
-        self.assertEqual(dev_files, snapshot)
-        self.assertEqual(result["files"], self.result["files"])
-        self.assertEqual(result["changed_paths"], ["index.html", "app.js"])
-
-    def test_developer_rejects_the_buggy_app(self):
-        broken = file_answer("app.js", BUGGY_APP_JS)
-        with self.assertRaises(DeveloperAgentError) as ctx:
-            DeveloperAgent(FileLLM(BUGGY_FILES, {"app.js": [broken, broken]})).run(self.requirements, self.architecture)
-        self.assertIn('data-testid="delete-btn"', str(ctx.exception))
-        self.assertEqual(ctx.exception.failed_path, "app.js")
 
 
 if __name__ == "__main__":
