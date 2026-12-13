@@ -46,7 +46,6 @@ Ceren: final_result
 | acceptance_criteria[].id | str | yes | Ceren | İrem |
 | acceptance_criteria[].text | str | yes | Ceren | İrem |
 | required_test_ids | list[str], default `[]` | no | Ceren (Manager) | Zehra (Architect) |
-
 | features | list[Feature], default `[]` | no | Ceren (Manager) | Ceren (orchestrator), Sinem |
 | features[].id | str matching `^F-\d+$` | yes | Ceren | Ceren, Sinem |
 | features[].title | non-empty str | yes | Ceren | Ceren, Sinem |
@@ -74,7 +73,8 @@ The orchestrator cannot build feature by feature yet: it currently stops a proje
 | stack.storage | str \| null | no | Zehra | Sinem |
 | files | list[PlannedFile] (≥1): `path`, `purpose`, `depends_on` | yes | Zehra | Sinem |
 | files[].depends_on | list[str], default `[]`: other planned files this file uses | no | Zehra | Sinem |
-| design | dict (free-form) | yes | Zehra | Sinem, Zeynep |
+| design | dict (free-form, except `criteria_coverage`) | yes | Zehra | Sinem, Zeynep |
+| design.criteria_coverage | dict[str, list[str]]: acceptance criterion id → `data-testid` values | no | Zehra | Sinem, İrem |
 | test_ids | dict[str, str]: element name → `data-testid` | yes | Zehra | Sinem, İrem |
 | pages | list[Page], default `[]` | no | Zehra | Sinem, İrem |
 | pages[].path | str: a planned `.html` file | yes | Zehra | Sinem, İrem |
@@ -86,6 +86,17 @@ Each `test_ids` value must be non-empty, unique, and match `^[a-z0-9-]+$`.
 - Every `depends_on` entry is exactly the `path` of a planned file (no normalization: `./app.js` does not match `app.js`) and is not the file itself.
 - Every `pages[].path` ends with `.html`, is the `path` of a planned file, and is listed once.
 - Every `pages[].test_ids` entry is one of the `test_ids` **values**. The same id may be on several pages (for example, a menu).
+
+### Architect rules
+
+These are checked by `parse_response` in `agents/architect.py`, not by the schema.
+
+- At most 10 files, only `.html`, `.css` and `.js`, with unique paths; `index.html` is required.
+- With **two or more** `.html` files, `pages` is required: every `.html` file is listed (including `index.html`), and every `test_ids` value is on at least one page. QA can use this to know which page to open with `goto`.
+- With one `.html` file, `pages` is optional and may list only some test ids.
+- `design.criteria_coverage` is optional for validation (the Architect prompt asks for it). If present, every acceptance criterion id is a key, there are no unknown ids, and every value is a list of `test_ids` **values**. The list may be empty (for example, a purely visual criterion).
+
+If an answer fails validation, `ArchitectAgent.run()` asks the model once more, with the error added to the prompt. If that answer also fails, `ArchitectAgentError` reports both errors. Failed LLM calls (timeout, HTTP errors, cut-off output) are not retried by the agent.
 
 ## files: `list[GeneratedFile]`
 

@@ -1,0 +1,140 @@
+{
+  "stack": {
+    "languages": [
+      "HTML",
+      "CSS",
+      "JavaScript"
+    ],
+    "frameworks": [],
+    "storage": "localStorage"
+  },
+  "files": [
+    {
+      "path": "index.html",
+      "purpose": "Catalog page: category filter and product list.",
+      "depends_on": []
+    },
+    {
+      "path": "admin.html",
+      "purpose": "Admin page: form that adds a product.",
+      "depends_on": []
+    },
+    {
+      "path": "style.css",
+      "purpose": "Shared styles.",
+      "depends_on": [
+        "index.html",
+        "admin.html",
+        "catalog.js"
+      ]
+    },
+    {
+      "path": "store.js",
+      "purpose": "Loads and saves products; loaded first by index.html and admin.html.",
+      "depends_on": []
+    },
+    {
+      "path": "catalog.js",
+      "purpose": "Renders and filters the list; loaded by index.html.",
+      "depends_on": [
+        "index.html",
+        "store.js"
+      ]
+    },
+    {
+      "path": "admin.js",
+      "purpose": "Validates and saves the form; loaded by admin.html.",
+      "depends_on": [
+        "admin.html",
+        "store.js"
+      ]
+    }
+  ],
+  "design": {
+    "data_model": {
+      "product": {
+        "name": "string",
+        "category": "string",
+        "price": "number"
+      }
+    },
+    "storage_key": "catalog.products",
+    "components": [
+      "Navigation",
+      "Category filter",
+      "Product list",
+      "Add product form"
+    ],
+    "criteria_coverage": {
+      "AC-1": [
+        "product-item",
+        "product-name",
+        "product-category",
+        "product-price"
+      ],
+      "AC-2": [
+        "category-filter",
+        "product-item",
+        "product-category"
+      ],
+      "AC-3": [
+        "name-input",
+        "category-select",
+        "price-input",
+        "save-btn",
+        "nav-catalog",
+        "product-item"
+      ],
+      "AC-4": [
+        "name-input",
+        "price-input",
+        "save-btn"
+      ],
+      "AC-5": [
+        "nav-catalog",
+        "nav-admin"
+      ]
+    },
+    "notes": "Both pages load store.js before their own script."
+  },
+  "test_ids": {
+    "catalog_link": "nav-catalog",
+    "admin_link": "nav-admin",
+    "category_filter": "category-filter",
+    "product_item": "product-item",
+    "product_name": "product-name",
+    "product_category": "product-category",
+    "product_price": "product-price",
+    "name_input": "name-input",
+    "category_select": "category-select",
+    "price_input": "price-input",
+    "save_button": "save-btn"
+  },
+  "pages": [
+    {
+      "path": "index.html",
+      "title": "Catalog",
+      "test_ids": [
+        "nav-catalog",
+        "nav-admin",
+        "category-filter",
+        "product-item",
+        "product-name",
+        "product-category",
+        "product-price"
+      ]
+    },
+    {
+      "path": "admin.html",
+      "title": "Admin",
+      "test_ids": [
+        "nav-catalog",
+        "nav-admin",
+        "name-input",
+        "category-select",
+        "price-input",
+        "save-btn"
+      ]
+    }
+  ]
+}

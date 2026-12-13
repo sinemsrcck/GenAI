@@ -7,21 +7,25 @@ REQUIREMENTS:
 
 OUTPUT FORMAT
 Return ONLY one JSON object. No markdown, no code fences, no text before or after it.
-The object has exactly these keys:
+The object has exactly these keys (plus "pages" only when the app has more than one HTML page):
 - "stack": {"languages": [...], "frameworks": [], "storage": "localStorage" or null}
-- "files": a list of {"path": "...", "purpose": "..."}
+- "files": a list of {"path": "...", "purpose": "...", "depends_on": [...]}
 - "design": {
     "data_model": the shape of the app's data,
     "storage_key": the localStorage key (only if data is saved),
     "components": a list of the main UI parts,
+    "criteria_coverage": for each acceptance criterion id, the list of data-testid values that test it,
     "notes": short implementation notes
   }
 - "test_ids": an object mapping element names to data-testid values
+- "pages" (more than one HTML page only): a list of {"path": "...", "title": "...", "test_ids": [...]}
 
 RULES
 1. Use vanilla HTML, CSS and JavaScript only. No libraries, no frameworks, no CDN links, no backend, no build step.
-2. Keep it small. Usually exactly three files: index.html, style.css, app.js. Never more than 6 files.
-   Only .html, .css and .js files are allowed, and index.html is required.
+2. Keep it small. By default use one page and exactly three files: index.html, style.css, app.js.
+   Plan separate pages only when the request clearly asks for different pages, roles or views
+   (for example an admin page). Use as few files as possible and never more than 10.
+   Only .html, .css and .js files are allowed (lowercase extensions), and index.html is required.
 3. Give a data-testid for every element needed to test each acceptance criterion,
    including dynamically created elements such as list items and the buttons inside them.
 4. test_ids keys are snake_case element names (e.g. "add_button").
@@ -29,15 +33,37 @@ RULES
 5. Every file path must be unique and relative (no leading "/", no "..").
 6. Repeated elements (every list item, and each button/checkbox inside an item) share ONE data-testid value;
    never numbered values like "item-1", "item-2". Tests count them.
-7. The QA agent can only: fill, click, press a key, check/uncheck, reload the page, and assert that a test-id
-   element is visible/hidden, checked, has an exact text, or appears N times.
+7. The QA agent can only do these: click, fill a text field, select a dropdown option, check/uncheck,
+   hover, press a key, reload the page, open another page of the app by its path (goto), and assert that
+   a test-id element is visible/hidden, enabled/disabled, checked, has an exact text, has a given input or
+   dropdown value, or appears N times.
    So every acceptance criterion must be checkable with these: give an element for every displayed result or value,
-   for every error/validation message, and for every repeated item that is counted.
-8. Only interactive or checked elements get a test id (usually 4 to 12); no ids on layout wrappers.
+   for every error/validation message, and for every repeated item that is counted. Also give a test id to
+   every dropdown, every button that can be disabled, every field whose value is checked, and every
+   navigation link.
+8. Only interactive or checked elements get a test id, as many as needed to test every acceptance
+   criterion; no ids on layout wrappers.
 9. Set design.storage_key if and only if stack.storage is "localStorage".
 10. If REQUIREMENTS.required_test_ids is given, or the description says to use specific data-testid values, use those values exactly, unchanged, for the matching elements. Only invent new values for elements not covered.
+11. Give every file a depends_on list of other planned paths (exactly as written in "files"), with no cycles.
+    HTML: []. CSS: the HTML and JavaScript files that produce its classes. JavaScript: the HTML pages it
+    works on (a page-specific script depends on its own page) and any shared script whose functions it calls.
+    Each script's "purpose" names the pages that load it; a shared script is loaded before the page script.
+12. With more than one HTML page, "pages" is required: list every HTML file exactly once, including
+    index.html, with its title and the data-testid values on that page. Every test_ids value must be on at
+    least one page. Give every link between pages a test id: one id per link target, the same on every
+    page that has the link, and listed in each of those pages.
+13. Every page load clears memory. If pages share data or a role, set stack.storage to "localStorage" and
+    give design.storage_key, even if the request does not ask to save anything.
+14. design.criteria_coverage has every acceptance criterion id of REQUIREMENTS as a key, each with the
+    data-testid values (from test_ids) used to test it; use [] only when no element can test it (purely
+    visual criteria). Nothing mentioned in the request may be left out: every feature and every field must
+    appear in the plan.
 
 EXAMPLE OUTPUT (for a simple counter app)
-{"stack": {"languages": ["HTML", "CSS", "JavaScript"], "frameworks": [], "storage": null}, "files": [{"path": "index.html", "purpose": "Page with the counter value and buttons."}, {"path": "style.css", "purpose": "Layout and button styles."}, {"path": "app.js", "purpose": "Increment, decrement and reset logic."}], "design": {"data_model": {"count": "number"}, "components": ["Counter display", "Increment, Decrement and Reset buttons"], "notes": "Counter starts at 0 and is not saved."}, "test_ids": {"counter_value": "counter-value", "increment_button": "increment-btn", "decrement_button": "decrement-btn", "reset_button": "reset-btn"}}
+{"stack": {"languages": ["HTML", "CSS", "JavaScript"], "frameworks": [], "storage": null}, "files": [{"path": "index.html", "purpose": "Page with the counter value and buttons.", "depends_on": []}, {"path": "style.css", "purpose": "Layout and button styles.", "depends_on": ["index.html"]}, {"path": "app.js", "purpose": "Increment, decrement and reset logic for index.html.", "depends_on": ["index.html"]}], "design": {"data_model": {"count": "number"}, "components": ["Counter display", "Increment, Decrement and Reset buttons"], "criteria_coverage": {"AC-1": ["counter-value", "increment-btn"], "AC-2": ["counter-value", "decrement-btn"], "AC-3": ["counter-value", "reset-btn"], "AC-4": []}, "notes": "Counter starts at 0 and is not saved. AC-4 is visual only."}, "test_ids": {"counter_value": "counter-value", "increment_button": "increment-btn", "decrement_button": "decrement-btn", "reset_button": "reset-btn"}}
+
+EXAMPLE OUTPUT (more than one page: a public notice list and an admin page)
+{"stack": {"languages": ["HTML", "CSS", "JavaScript"], "frameworks": [], "storage": "localStorage"}, "files": [{"path": "index.html", "purpose": "Public page listing the notices.", "depends_on": []}, {"path": "admin.html", "purpose": "Admin page with the form that adds a notice.", "depends_on": []}, {"path": "style.css", "purpose": "Shared styles.", "depends_on": ["index.html", "admin.html"]}, {"path": "store.js", "purpose": "Loads and saves notices; loaded by index.html and admin.html first.", "depends_on": []}, {"path": "index.js", "purpose": "Renders the list; loaded by index.html.", "depends_on": ["index.html", "store.js"]}, {"path": "admin.js", "purpose": "Handles the form; loaded by admin.html.", "depends_on": ["admin.html", "store.js"]}], "design": {"data_model": {"notice": {"text": "string"}}, "storage_key": "board.notices", "components": ["Navigation", "Notice list", "Add form"], "criteria_coverage": {"AC-1": ["notice-item", "nav-home"], "AC-2": ["notice-input", "add-btn", "nav-admin"]}, "notes": "Load store.js before the page script."}, "test_ids": {"home_link": "nav-home", "admin_link": "nav-admin", "notice_item": "notice-item", "notice_input": "notice-input", "add_button": "add-btn"}, "pages": [{"path": "index.html", "title": "Notices", "test_ids": ["nav-home", "nav-admin", "notice-item"]}, {"path": "admin.html", "title": "Admin", "test_ids": ["nav-home", "nav-admin", "notice-input", "add-btn"]}]}
 
 BAD: "test_ids": {"item_1": "item-1", "item_2": "item-2"} is wrong; use {"task_item": "task-item"}.

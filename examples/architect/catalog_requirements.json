@@ -1,0 +1,26 @@
+{
+  "id": "REQ-CATALOG-001",
+  "description": "A small product catalog. Visitors see the products and can filter them by category. A separate admin page adds a product with a name, a category and a price.",
+  "acceptance_criteria": [
+    {
+      "id": "AC-1",
+      "text": "The catalog page lists every product with its name, category and price."
+    },
+    {
+      "id": "AC-2",
+      "text": "Choosing a category on the catalog page shows only products of that category."
+    },
+    {
+      "id": "AC-3",
+      "text": "On the admin page, saving a name, category and price adds the product to the catalog."
+    },
+    {
+      "id": "AC-4",
+      "text": "The save button is disabled while the name or price is empty."
+    },
+    {
+      "id": "AC-5",
+      "text": "Links switch between the catalog page and the admin page."
+    }
+  ]
+}
