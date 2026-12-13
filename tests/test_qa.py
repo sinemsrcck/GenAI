@@ -358,6 +358,104 @@ class TestDuplicateJsonKeys(QAAgentTestBase):
         self.assert_rejected(raw, "duplicate key: 'id'")
 
 
+class TestMultiPageGoto(unittest.TestCase):
+    """architecture.pages: a test_id listed only under another page's test_ids
+    requires a "goto" to that page first (see docs/contracts.md)."""
+
+    def setUp(self):
+        self.requirements = {
+            "id": "REQ-1", "description": "d",
+            "acceptance_criteria": [{"id": "AC-1", "text": "t"}],
+        }
+        self.architecture = {
+            "test_ids": {
+                "search": "search-input", "add_book": "add-book-btn", "logo": "site-logo",
+            },
+            "pages": [
+                {"path": "index.html", "title": "Catalog", "test_ids": ["search-input", "site-logo"]},
+                {"path": "admin.html", "title": "Admin", "test_ids": ["add-book-btn", "site-logo"]},
+            ],
+        }
+
+    def case(self, steps):
+        return {"id": "TC-1", "criterion_id": "AC-1", "description": "d", "steps": steps}
+
+    def parse(self, steps):
+        raw = json.dumps({"cases": [self.case(steps)]})
+        return parse_response(raw, self.requirements, self.architecture)
+
+    def test_entry_page_test_id_needs_no_goto(self):
+        cases = self.parse([{"op": "click", "test_id": "search-input"}])
+        self.assertEqual(cases[0]["steps"], [{"op": "click", "test_id": "search-input"}])
+
+    def test_other_page_test_id_without_goto_is_rejected(self):
+        with self.assertRaises(QAAgentError) as ctx:
+            self.parse([{"op": "click", "test_id": "add-book-btn"}])
+        message = str(ctx.exception)
+        self.assertIn("add-book-btn", message)
+        self.assertIn("admin.html", message)
+        self.assertIn("goto", message)
+
+    def test_goto_then_other_page_test_id_is_accepted(self):
+        cases = self.parse([
+            {"op": "goto", "path": "admin.html"},
+            {"op": "click", "test_id": "add-book-btn"},
+        ])
+        self.assertEqual(len(cases[0]["steps"]), 2)
+
+    def test_goto_back_to_entry_page_is_tracked_too(self):
+        with self.assertRaises(QAAgentError) as ctx:
+            self.parse([
+                {"op": "goto", "path": "admin.html"},
+                {"op": "click", "test_id": "add-book-btn"},
+                {"op": "goto", "path": "index.html"},
+                {"op": "click", "test_id": "add-book-btn"},
+            ])
+        self.assertIn("index.html", str(ctx.exception))
+
+    def test_reload_does_not_change_current_page(self):
+        with self.assertRaises(QAAgentError) as ctx:
+            self.parse([
+                {"op": "goto", "path": "admin.html"},
+                {"op": "reload"},
+                {"op": "click", "test_id": "add-book-btn"},
+                {"op": "goto", "path": "index.html"},
+                {"op": "click", "test_id": "add-book-btn"},
+            ])
+        self.assertIn("index.html", str(ctx.exception))
+
+    def test_id_on_every_page_needs_no_goto(self):
+        cases = self.parse([
+            {"op": "click", "test_id": "site-logo"},
+            {"op": "goto", "path": "admin.html"},
+            {"op": "click", "test_id": "site-logo"},
+        ])
+        self.assertEqual(len(cases[0]["steps"]), 3)
+
+    def test_no_pages_field_keeps_old_behavior(self):
+        architecture = dict(self.architecture, pages=[])
+        raw = json.dumps({"cases": [self.case([{"op": "click", "test_id": "add-book-btn"}])]})
+        cases = parse_response(raw, self.requirements, architecture)
+        self.assertEqual(len(cases[0]["steps"]), 1)
+
+
+class TestPagesPrompt(unittest.TestCase):
+    def test_pages_section_lists_paths_titles_and_test_ids(self):
+        architecture = {
+            "test_ids": {"search": "search-input"},
+            "pages": [{"path": "index.html", "title": "Catalog", "test_ids": ["search-input"]}],
+        }
+        requirements = {"id": "r", "description": "d", "acceptance_criteria": [{"id": "AC-1", "text": "t"}]}
+        prompt = build_prompt(requirements, architecture)
+        self.assertIn("- index.html (Catalog): search-input", prompt)
+
+    def test_no_pages_field_shows_single_page_note(self):
+        architecture = {"test_ids": {"search": "search-input"}}
+        requirements = {"id": "r", "description": "d", "acceptance_criteria": [{"id": "AC-1", "text": "t"}]}
+        prompt = build_prompt(requirements, architecture)
+        self.assertIn("(single page app, no \"goto\" needed)", prompt)
+
+
 class TestUtf8Validation(QAAgentTestBase):
     def test_lone_surrogate_description(self):
         case = dict(self.valid_cases[0], description="broken \ud800 text")
