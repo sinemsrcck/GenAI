@@ -26,7 +26,8 @@ Rules:
    - Editing an item: assert_text on the edited field after the change.
    - Any action that changes a counter, total or statistic shown elsewhere on the page (for example borrowing/returning a book changes an "available copies" count): assert_text (or assert_count) on that counter/statistic too, not just on the item you acted on.
    - A disabled control (for example a "Borrow" button on a book with 0 copies left) must be checked with "assert_disabled", not assumed.
-6. Write complete, concrete steps. Do not leave placeholders such as "..." or "TODO".
+6. Never guess a starting count, text or state. If a test case depends on how many items/copies/entries already exist before you act (for example "after returning one book, N copies are available" or "after deleting one task, M tasks remain"), first assert the starting value with "assert_count" or "assert_text", then assert the value you expect after the action — computed from that asserted starting value, not assumed to be 0 or any other fixed number. If you are not certain what the starting state is, create the state yourself in the same case (e.g. add the items you need) instead of relying on an assumed initial state.
+7. Write complete, concrete steps. Do not leave placeholders such as "..." or "TODO".
 
 Output format:
 - Return only one valid JSON object. Do not use Markdown, code fences or any explanation before or after it.
