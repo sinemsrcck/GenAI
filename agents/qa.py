@@ -21,6 +21,10 @@ from core.schemas import check_safe_path
 
 DEFAULT_PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "qa.txt"
 
+# Every case starts here, same as testing/runner.py's ENTRY_FILE: not imported from
+# there to keep this module usable without Playwright installed.
+ENTRY_PAGE = "index.html"
+
 LLMCallable = Callable[[str], str]
 
 _PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
@@ -103,6 +107,44 @@ def _valid_test_ids(architecture: dict) -> set:
     return set(test_ids.values())
 
 
+def _test_id_pages(architecture: dict) -> dict:
+    """Maps a data-testid value to the set of architecture.pages paths it appears on.
+
+    A value not mentioned by any page is page-agnostic: no "goto" is required before
+    using it, so an app with no "pages" field (or an id on every page) behaves exactly
+    like a single-page app.
+    """
+    pages = architecture.get("pages") if isinstance(architecture, dict) else None
+    mapping: dict = {}
+    if not isinstance(pages, list):
+        return mapping
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        path, test_ids = page.get("path"), page.get("test_ids")
+        if not isinstance(path, str) or not path.strip() or not isinstance(test_ids, list):
+            continue
+        for test_id in test_ids:
+            if isinstance(test_id, str):
+                mapping.setdefault(test_id, set()).add(path)
+    return mapping
+
+
+def _page_lines(architecture: dict) -> str:
+    pages = architecture.get("pages") if isinstance(architecture, dict) else None
+    if not isinstance(pages, list) or not pages:
+        return "(single page app, no \"goto\" needed)"
+    lines = []
+    for page in pages:
+        if not isinstance(page, dict):
+            continue
+        path, title, test_ids = page.get("path"), page.get("title", ""), page.get("test_ids", [])
+        if isinstance(path, str):
+            ids = ", ".join(t for t in test_ids if isinstance(t, str)) if isinstance(test_ids, list) else ""
+            lines.append(f"- {path} ({title}): {ids or '(none)'}")
+    return "\n".join(lines) or "(single page app, no \"goto\" needed)"
+
+
 def build_prompt(requirements: dict, architecture: dict, template: Optional[str] = None) -> str:
     if not isinstance(requirements, dict):
         raise QAAgentError("requirements must be a JSON object (dict).")
@@ -120,12 +162,14 @@ def build_prompt(requirements: dict, architecture: dict, template: Optional[str]
         "REQUIREMENTS": _json(requirements, "requirements"),
         "ARCHITECTURE": _json(architecture, "architecture"),
         "TEST_IDS": test_id_lines,
+        "PAGES": _page_lines(architecture),
     }
     # Single pass: marker-like text inside the inserted values is left unchanged.
     return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
 
 
-def _validate_step(step, index: int, case_id, valid_test_ids: set) -> dict:
+def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages: dict, current_page: str):
+    """Validate one step. Returns (step, new_current_page) - unchanged unless op is "goto"."""
     prefix = f"case {case_id!r} step[{index}]"
     if not isinstance(step, dict):
         raise QAAgentError(f"{prefix} must be an object.")
@@ -142,6 +186,13 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set) -> dict:
         _check_utf8(test_id, f"{prefix}.test_id")
         if test_id not in valid_test_ids:
             raise QAAgentError(f"{prefix} uses an unknown test id: {test_id!r}")
+        pages_for_id = test_id_pages.get(test_id)
+        if pages_for_id and current_page not in pages_for_id:
+            raise QAAgentError(
+                f"{prefix} uses test id {test_id!r}, which architecture.pages only lists on "
+                f"{sorted(pages_for_id)!r}, but the case is on {current_page!r}. Add a 'goto' "
+                f"step to one of those pages before this step."
+            )
 
     for field, field_type in _EXTRA_FIELDS.get(op, {}).items():
         if field not in step:
@@ -159,13 +210,15 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set) -> dict:
             check_safe_path(step["path"])
         except ValueError as exc:
             raise QAAgentError(f"{prefix} (goto).{exc}") from exc
-    return step
+        current_page = step["path"]
+    return step, current_page
 
 
 def parse_response(raw: str, requirements: dict, architecture: dict) -> list:
     """Parse and validate the LLM output. Returns a list of test case dicts."""
     expected_criteria = _expected_criterion_ids(requirements)
     valid_test_ids = _valid_test_ids(architecture)
+    test_id_pages = _test_id_pages(architecture)
 
     if not isinstance(raw, str):
         raise QAAgentError(f"LLM response must be a string, got {type(raw).__name__}.")
@@ -209,7 +262,11 @@ def parse_response(raw: str, requirements: dict, architecture: dict) -> list:
         if not isinstance(steps, list) or not steps:
             raise QAAgentError(f"cases[{i}] ({case_id!r}) must have a non-empty 'steps' list.")
 
-        validated_steps = [_validate_step(s, j, case_id, valid_test_ids) for j, s in enumerate(steps)]
+        validated_steps = []
+        current_page = ENTRY_PAGE
+        for j, s in enumerate(steps):
+            s, current_page = _validate_step(s, j, case_id, valid_test_ids, test_id_pages, current_page)
+            validated_steps.append(s)
         seen_ids.add(case_id)
         covered_criteria.add(criterion_id)
         result.append({

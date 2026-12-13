@@ -123,6 +123,18 @@ def _selector(test_id: str) -> str:
     return f'[data-testid="{test_id}"]'
 
 
+def _case_paths(case: dict) -> list:
+    """Every page a failing case touches: the entry page plus each "goto" target, in
+    order, each once. Static (from the case's steps, not execution), so it is always
+    available for test_report.errors[].paths regardless of which step actually failed.
+    """
+    paths = [ENTRY_FILE]
+    for step in case["steps"]:
+        if step.get("op") == "goto" and step.get("path") not in paths:
+            paths.append(step["path"])
+    return paths
+
+
 def _wait_for_count(locator, expected: int, timeout_ms: int) -> int:
     """locator.count() does not auto-wait/retry, so poll it until it matches or times out."""
     deadline = time.monotonic() + timeout_ms / 1000
@@ -252,7 +264,10 @@ class TestRunner:
                         "message": message,
                     })
                     if status == "failed":
-                        errors.append({"case_id": case["id"], "criterion_id": case["criterion_id"], "message": message})
+                        errors.append({
+                            "case_id": case["id"], "criterion_id": case["criterion_id"],
+                            "message": message, "paths": _case_paths(case),
+                        })
             finally:
                 browser.close()
         return {

@@ -325,6 +325,19 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
         ])
         self.assertTrue(report["passed"], report["cases"][0]["message"])
 
+    def test_failing_case_reports_visited_pages_in_errors(self):
+        report = self.run_case([
+            {"op": "goto", "path": "about.html"},
+            {"op": "assert_text", "test_id": "about-text", "equals": "wrong text"},
+        ])
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["errors"][0]["paths"], ["index.html", "about.html"])
+
+    def test_failing_case_without_goto_reports_only_entry_page(self):
+        report = self.run_case([{"op": "assert_text", "test_id": "output", "equals": "wrong"}])
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["errors"][0]["paths"], ["index.html"])
+
 
 class TestSuiteTimeoutScalesWithCaseCount(unittest.TestCase):
     """The total time budget comes from core.budgets when not overridden explicitly
