@@ -3,6 +3,8 @@
 import math
 import time
 from copy import deepcopy
+from inspect import signature
+from pathlib import PurePosixPath
 from typing import Callable
 
 from agents.architect import ArchitectAgent
@@ -74,6 +76,65 @@ def _feature_scopes(requirements: dict) -> list[dict]:
         }
         for feature in requirements.get("features", [])
     ]
+
+
+def _validate_feature_files(output: list, previous: list, architecture: dict, *, complete: bool) -> list:
+    files = validate_output("files", output)
+    paths = {file["path"] for file in files}
+    canonical_paths = {PurePosixPath(path.replace("\\", "/")).as_posix().casefold() for path in paths}
+    planned = {file["path"] for file in architecture["files"]}
+    if len(canonical_paths) != len(files) or not paths <= planned:
+        raise ValueError("Feature files contain duplicate or unplanned paths.")
+    if not {file["path"] for file in previous} <= paths:
+        raise ValueError("Feature output dropped previously generated files.")
+    if complete and paths != planned:
+        raise ValueError("Final feature output is missing planned files.")
+    return files
+
+
+def _feature_test_cases(model, requirements: dict, architecture: dict, files: list, scope: dict) -> list:
+    criteria = scope["acceptance_criteria"]
+    ids = {criterion["id"] for criterion in criteria}
+    paths = {file["path"] for file in files}
+    qa_requirements = deepcopy(requirements)
+    qa_requirements.pop("features", None)
+    qa_requirements["acceptance_criteria"] = criteria
+
+    qa_architecture = deepcopy(architecture)
+    qa_architecture["files"] = [file for file in qa_architecture["files"] if file["path"] in paths]
+    pages = qa_architecture.get("pages", [])
+    existing_pages = [page for page in pages if page["path"] in paths]
+    unavailable_ids = (
+        {test_id for page in pages for test_id in page.get("test_ids", [])}
+        - {test_id for page in existing_pages for test_id in page.get("test_ids", [])}
+    )
+    if "pages" in qa_architecture:
+        qa_architecture["pages"] = existing_pages
+    qa_architecture["test_ids"] = {
+        name: test_id for name, test_id in qa_architecture["test_ids"].items()
+        if test_id not in unavailable_ids
+    }
+    if "required_test_ids" in qa_requirements:
+        qa_requirements["required_test_ids"] = [
+            test_id for test_id in qa_requirements["required_test_ids"] if test_id not in unavailable_ids
+        ]
+    design = qa_architecture["design"]
+    if "criteria_coverage" in design:
+        design["criteria_coverage"] = {
+            criterion: [test_id for test_id in test_ids if test_id not in unavailable_ids]
+            for criterion, test_ids in design["criteria_coverage"].items() if criterion in ids
+        }
+
+    cases = validate_output("test_cases", {
+        "cases": QAAgent(model).run(qa_requirements, qa_architecture)
+    })["cases"]
+    if {case["criterion_id"] for case in cases} != ids or len({case["id"] for case in cases}) != len(cases):
+        raise ValueError("Feature QA did not cover exactly its criteria with unique cases.")
+    for case in cases:
+        if any(step["op"] == "goto" and step["path"] not in paths for step in case["steps"]):
+            raise ValueError("Feature QA targets a page that has not been generated.")
+        case["id"] = f"{scope['id']}:{case['id']}"
+    return cases
 
 
 def run_project(
@@ -172,31 +233,12 @@ def run_project(
             requirements, architecture, files, test_report, review_report
         )["files"]
 
-    try:
-        requirements = stage("Manager", lambda: ManagerAgent(model).run(request), schema="requirements")
-        reports["requirements"] = requirements
-        if requirements.get("features"):
-            scopes = stage("FeaturePlanning", _feature_scopes, requirements)
-            if scopes:
-                emit("FeaturePlanning", "error", "Feature builds require an incremental Developer interface.",
-                     category="incremental_developer_unavailable")
-                raise RuntimeError("Incremental Developer interface unavailable.")
-        architecture = stage(
-            "Architect", lambda: ArchitectAgent(model).run(requirements), schema="architecture"
-        )
-        reports["architecture"] = architecture
-        files = stage(
-            "Developer",
-            lambda: DeveloperAgent(model).run(requirements, architecture),
-            schema="files",
-        )
-        reports["test_cases"] = stage(
-            "QA",
-            lambda: {"cases": QAAgent(model).run(requirements, architecture)},
-            schema="test_cases",
-        )
-        test_cases = reports["test_cases"]["cases"]
+    def clear_file_reports() -> None:
+        for key in ("test_report", "review_report", "revision_decision"):
+            reports.pop(key, None)
 
+    def verify(test_cases: list, *, final: bool = True, feature_build: bool = False) -> None:
+        nonlocal files
         while True:
             test_report = stage("TestRunner", check, files, test_cases)
             reports["test_report"] = test_report
@@ -205,12 +247,16 @@ def run_project(
                 for case in test_report["cases"]
             ):
                 raise _StopProject("Browser test suite time budget reached.")
-            review_report = stage(
-                "Reviewer",
-                lambda: ReviewerAgent(model).run(requirements, architecture, files),
-                schema="review_report",
-            )
-            reports["review_report"] = review_report
+            if not final and test_report["passed"]:
+                return
+            review_report = {"approved": True, "issues": []}
+            if final:
+                review_report = stage(
+                    "Reviewer",
+                    lambda: ReviewerAgent(model).run(requirements, architecture, files),
+                    schema="review_report",
+                )
+                reports["review_report"] = review_report
             check_time()
             decision = stage(
                 "RevisionPolicy",
@@ -239,12 +285,62 @@ def run_project(
                     raise _StopProject("Revision limit reached.")
                 raise RuntimeError("Revision policy declined another attempt.")
 
+            def revise_current():
+                updated = revise(requirements, architecture, deepcopy(files), test_report, review_report)
+                if feature_build:
+                    return _validate_feature_files(updated, files, architecture, complete=final)
+                return updated
+
+            files = stage("Revision", revise_current, schema="files")
+            clear_file_reports()
+
+    try:
+        requirements = stage("Manager", lambda: ManagerAgent(model).run(request), schema="requirements")
+        reports["requirements"] = requirements
+        scopes = _feature_scopes(requirements)
+        if scopes:
+            developer = DeveloperAgent(model)
+            try:
+                signature(developer.run).bind(requirements, {}, files=None, feature=scopes[0]["id"])
+            except (TypeError, ValueError):
+                emit("FeaturePlanning", "error", "Feature builds require an incremental Developer interface.",
+                     category="incremental_developer_unavailable")
+                raise RuntimeError("Incremental Developer interface unavailable.") from None
+        architecture = stage(
+            "Architect", lambda: ArchitectAgent(model).run(requirements), schema="architecture"
+        )
+        reports["architecture"] = architecture
+
+        if not scopes:
             files = stage(
-                "Revision", revise, requirements, architecture, files, test_report, review_report,
-                schema="files",
+                "Developer", lambda: DeveloperAgent(model).run(requirements, architecture), schema="files"
             )
-            for key in ("test_report", "review_report", "revision_decision"):
-                reports.pop(key, None)
+            reports["test_cases"] = stage(
+                "QA", lambda: {"cases": QAAgent(model).run(requirements, architecture)}, schema="test_cases"
+            )
+            verify(reports["test_cases"]["cases"])
+        else:
+            test_cases = []
+            for index, scope in enumerate(scopes):
+                check_time()
+                feature_id = scope["id"]
+                final = index == len(scopes) - 1
+                emit("Developer", "feature", f"Developing feature {feature_id} ({index + 1}/{len(scopes)}).",
+                     feature=feature_id, feature_index=index + 1, feature_count=len(scopes))
+
+                def develop_feature():
+                    output = developer.run(
+                        deepcopy(requirements), deepcopy(architecture),
+                        files=deepcopy(files) if index else None, feature=feature_id,
+                    )
+                    return _validate_feature_files(output, files, architecture, complete=final)
+
+                files = stage("Developer", develop_feature)
+                clear_file_reports()
+                new_cases = stage("QA", _feature_test_cases, model, requirements, architecture, files, scope)
+                test_cases = test_cases + new_cases
+                reports["test_cases"] = {"cases": list(test_cases)}
+                verify(test_cases, final=final, feature_build=True)
 
         if documentation is None:
             emit("Documentation", "skipped", "Documentation skipped. No integration was supplied.")
