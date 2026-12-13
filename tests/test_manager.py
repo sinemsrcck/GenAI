@@ -4,9 +4,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from agents.manager import ManagerAgent, ManagerAgentError
+from agents.manager import DEFAULT_PROMPT_PATH, ManagerAgent, ManagerAgentError, parse_response
 from core import llm as shared_llm
-from core.schemas import LLMCallable, validate_output
+from core.schemas import LLMCallable, SchemaValidationError, validate_output
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "manager"
 TASKS = EXAMPLES.parents[1] / "evaluation" / "acceptance" / "tasks"
@@ -53,7 +53,7 @@ def test_rejects_invalid_model_response(raw, message):
     llm = Mock(return_value=raw)
     with pytest.raises(ManagerAgentError, match=message):
         ManagerAgent(llm).run("Build a counter.")
-    llm.assert_called_once()
+    assert llm.call_count == 2
 
 
 @pytest.mark.parametrize("overrides,message", [
@@ -110,3 +110,115 @@ def test_default_uses_shared_llm(monkeypatch, requirements):
 
     assert agent.run("Build a counter.") == requirements
     fake.assert_called_once()
+
+
+PROMPT = DEFAULT_PROMPT_PATH.read_text(encoding="utf-8")
+
+
+def test_prompt_first_line_is_unchanged():
+    assert PROMPT.splitlines()[0] == (
+        "You are the Project Manager Agent in a team that builds web applications "
+        "from natural-language requests."
+    )
+
+
+@pytest.mark.parametrize("rule", [
+    "list for yourself every entity, data field, role, page or view",
+    "user action, calculation and rule in the request. Do not output this list.",
+    "never drop one silently",
+    "each of these fields is entered and",
+    "total stock can",
+    "borrow button is disabled when stock is 0",
+    "empty or whitespace-only input, duplicate records, zero and limit",
+    "invalid numbers",
+    "what each role can and cannot do",
+    "is still there after the page",
+    "checkable from the user interface",
+    "do not\n  invent error messages or rejection rules",
+    "features the user did not request",
+    'Do not add a "features" field',
+])
+def test_prompt_contains_coverage_rules(rule):
+    assert rule in PROMPT
+
+
+def test_prompt_examples_are_valid_requirements():
+    examples = [line for line in PROMPT.splitlines() if line.startswith('{"id"')]
+    assert len(examples) == 2
+    for raw in examples:
+        assert "features" not in parse_response(raw)
+
+
+def test_retry_sends_the_schema_error_and_succeeds(requirements):
+    invalid = json.dumps(requirements | {"priority": "high"})
+    llm = Mock(side_effect=[invalid, json.dumps(requirements)])
+
+    assert ManagerAgent(llm).run("Build a counter.") == requirements
+
+    assert llm.call_count == 2
+    first, second = (call.args[0] for call in llm.call_args_list)
+    assert second.startswith(first)
+    assert "priority" in second[len(first):]
+
+
+def test_retry_detail_is_truncated(requirements):
+    invalid = json.dumps(requirements | {"x" * 5000: 1})
+    llm = Mock(side_effect=[invalid, json.dumps(requirements)])
+    ManagerAgent(llm).run("Build a counter.")
+    first, second = (call.args[0] for call in llm.call_args_list)
+    assert len(second) - len(first) < 1700
+
+
+@pytest.mark.parametrize("features", [
+    [{"id": "F-1", "title": "Count", "criteria": ["AC-1"]}],
+    [{"id": "F1"}],
+    "counter",
+])
+def test_features_are_rejected_and_retried(requirements, features):
+    invalid = json.dumps(requirements | {"features": features})
+    llm = Mock(side_effect=[invalid, json.dumps(requirements)])
+    assert ManagerAgent(llm).run("Build a counter.") == requirements
+    assert 'must not contain a "features" field' in llm.call_args.args[0]
+
+
+def test_empty_features_is_accepted(requirements):
+    llm = Mock(return_value=json.dumps(requirements | {"features": []}))
+    assert ManagerAgent(llm).run("Build a counter.")["features"] == []
+    llm.assert_called_once()
+
+
+def test_two_invalid_answers_report_both_errors_without_model_content(requirements):
+    llm = Mock(side_effect=[
+        "private model response",
+        json.dumps(requirements | {"private_key": 1}),
+        json.dumps(requirements),
+    ])
+    with pytest.raises(ManagerAgentError) as error:
+        ManagerAgent(llm).run("Build a counter.")
+    assert llm.call_count == 2
+    message = str(error.value)
+    assert "not valid JSON" in message
+    assert "requirements schema" in message
+    assert "private" not in message
+    assert isinstance(error.value.__context__.__context__, SchemaValidationError)
+
+
+def test_llm_error_on_retry_is_not_retried_again():
+    llm = Mock(side_effect=["not json", shared_llm.LLMRequestError("HTTP 429"), "unused"])
+    with pytest.raises(ManagerAgentError) as error:
+        ManagerAgent(llm).run("Build a counter.")
+    assert str(error.value) == "LLM call failed while generating requirements."
+    assert isinstance(error.value.__context__, shared_llm.LLMRequestError)
+    assert llm.call_count == 2
+
+
+@pytest.mark.parametrize("failure", [
+    TimeoutError("timed out"),
+    shared_llm.LLMRequestError("HTTP 413"),
+    shared_llm.LLMTruncatedResponseError("cut off"),
+])
+def test_llm_errors_are_not_retried(failure):
+    llm = Mock(side_effect=[failure, "unused"])
+    with pytest.raises(ManagerAgentError, match="LLM call failed"):
+        ManagerAgent(llm).run("Build a counter.")
+    llm.assert_called_once()
