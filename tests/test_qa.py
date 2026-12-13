@@ -265,8 +265,25 @@ class TestStepValidation(QAAgentTestBase):
                               "missing the 'key' field")
 
     EXTRA_FIELD_FOR_OP = {"fill": ("value", "x"), "select": ("value", "x"), "press": ("key", "Enter"),
+                          "goto": ("path", "about.html"),
                           "assert_checked": ("checked", True), "assert_count": ("equals", 1),
-                          "assert_text": ("equals", "x")}
+                          "assert_text": ("equals", "x"), "assert_value": ("equals", "x")}
+
+    def test_goto_rejects_absolute_url(self):
+        self.assert_rejected(self.replace_steps([{"op": "goto", "path": "https://evil.example/"}]),
+                              "path must be a relative path")
+
+    def test_goto_rejects_protocol_relative_path(self):
+        self.assert_rejected(self.replace_steps([{"op": "goto", "path": "//evil.example/"}]),
+                              "path must be a relative path")
+
+    def test_goto_rejects_blank_path(self):
+        self.assert_rejected(self.replace_steps([{"op": "goto", "path": "   "}]),
+                              "path must be a relative path")
+
+    def test_goto_accepts_relative_path(self):
+        cases = self.run_agent(self.replace_steps([{"op": "goto", "path": "pages/about.html"}]))
+        self.assertEqual(cases[0]["steps"][0], {"op": "goto", "path": "pages/about.html"})
 
     def test_all_ops_with_minimal_valid_step_accepted(self):
         for op in ALLOWED_OPS:

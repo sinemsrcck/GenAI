@@ -23,19 +23,22 @@ LLMCallable = Callable[[str], str]
 
 _PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
 
-# Steps that act on the page; "reload" is the only op with no target element.
-_OPS_WITHOUT_TEST_ID = {"reload"}
+# Steps that act on the whole page rather than one element: "reload" has no extra
+# field, "goto" needs "path" (handled generically below, like any other op).
+_OPS_WITHOUT_TEST_ID = {"reload", "goto"}
 _EXTRA_FIELDS = {
     "fill": {"value": str},
     "select": {"value": str},
     "press": {"key": str},
+    "goto": {"path": str},
     "assert_checked": {"checked": bool},
     "assert_count": {"equals": int},
     "assert_text": {"equals": str},
+    "assert_value": {"equals": str},
 }
 ALLOWED_OPS = frozenset(
     _OPS_WITHOUT_TEST_ID
-    | {"click", "check", "uncheck"}
+    | {"click", "check", "uncheck", "hover"}
     | set(_EXTRA_FIELDS)
     | {"assert_visible", "assert_hidden", "assert_enabled", "assert_disabled"}
 )
@@ -148,6 +151,11 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set) -> dict:
             raise QAAgentError(f"{prefix} ({op}).{field} must be of type {field_type.__name__}.")
         if field_type is str:
             _check_utf8(value, f"{prefix}.{field}")
+
+    if op == "goto":
+        path = step["path"]
+        if not path.strip() or "://" in path or path.startswith("//"):
+            raise QAAgentError(f"{prefix} (goto).path must be a relative path within the app: {path!r}")
     return step
 
 
