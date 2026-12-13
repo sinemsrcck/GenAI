@@ -8,6 +8,7 @@ actual headless Chromium via Playwright and load real HTML/CSS/JS. Requires:
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 # Imported under local aliases: the public names stay TestRunner/TestRunnerError
 # (other modules - core/orchestrator.py, evaluation/acceptance, etc. - depend on
@@ -173,10 +174,20 @@ OPS_PAGE_HTML = """<!DOCTYPE html>
 </select>
 <button data-testid="borrow-btn" disabled>Borrow</button>
 <button data-testid="enabled-btn">Return</button>
+<style>.tooltip { display: none; } .hover-area:hover + .tooltip { display: block; }</style>
+<span data-testid="hover-area" class="hover-area">hover me</span>
+<span data-testid="tooltip" class="tooltip">tooltip text</span>
 </body></html>
 """
 
-OPS_FILES = [{"path": "index.html", "content": OPS_PAGE_HTML}]
+ABOUT_PAGE_HTML = """<!DOCTYPE html>
+<html><body><p data-testid="about-text">About this app</p></body></html>
+"""
+
+OPS_FILES = [
+    {"path": "index.html", "content": OPS_PAGE_HTML},
+    {"path": "about.html", "content": ABOUT_PAGE_HTML},
+]
 
 
 class TestEveryOpAgainstStaticPage(unittest.TestCase):
@@ -280,6 +291,60 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
         report = self.run_case([{"op": "assert_enabled", "test_id": "borrow-btn"}])
         self.assertFalse(report["passed"])
         self.assertIn("expected the element to be enabled", report["cases"][0]["message"])
+
+    def test_hover_reveals_tooltip(self):
+        report = self.run_case([
+            {"op": "assert_hidden", "test_id": "tooltip"},
+            {"op": "hover", "test_id": "hover-area"},
+            {"op": "assert_visible", "test_id": "tooltip"},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_assert_value_reads_live_value_not_rendered_text(self):
+        # The <select>'s rendered text_content() is every option concatenated (see
+        # test_select_chooses_dropdown_option above); assert_value reads the actual
+        # selected value instead.
+        report = self.run_case([
+            {"op": "assert_value", "test_id": "category", "equals": "fiction"},
+            {"op": "select", "test_id": "category", "value": "nonfiction"},
+            {"op": "assert_value", "test_id": "category", "equals": "nonfiction"},
+            {"op": "fill", "test_id": "name-input", "value": "hello"},
+            {"op": "assert_value", "test_id": "name-input", "equals": "hello"},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_assert_value_rejects_wrong_value(self):
+        report = self.run_case([{"op": "assert_value", "test_id": "category", "equals": "nonfiction"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("expected value 'nonfiction', got 'fiction'", report["cases"][0]["message"])
+
+    def test_goto_navigates_to_another_page(self):
+        report = self.run_case([
+            {"op": "goto", "path": "about.html"},
+            {"op": "assert_text", "test_id": "about-text", "equals": "About this app"},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+
+class TestSuiteTimeoutScalesWithCaseCount(unittest.TestCase):
+    """The total time budget comes from core.budgets when not overridden explicitly
+    (Seray's core/budgets.py wiring), including TEST_SUITE_SECONDS_PER_CASE scaling."""
+
+    def test_default_total_timeout_uses_budgets_per_case(self):
+        case = {"id": "TC-1", "criterion_id": "AC-1", "description": "d",
+                "steps": [{"op": "assert_visible", "test_id": "visible-box"}]}
+        with mock.patch("testing.runner.budgets.test_suite_timeout_seconds") as scaled:
+            scaled.return_value = 999.0
+            report = PlaywrightRunner(action_timeout_ms=FAST_TIMEOUT_MS).run(OPS_FILES, [case, case, case])
+        scaled.assert_called_once_with(3)
+        self.assertTrue(report["passed"])
+
+    def test_explicit_total_timeout_overrides_budgets(self):
+        case = {"id": "TC-1", "criterion_id": "AC-1", "description": "d",
+                "steps": [{"op": "assert_visible", "test_id": "visible-box"}]}
+        with mock.patch("testing.runner.budgets.test_suite_timeout_seconds") as scaled:
+            PlaywrightRunner(action_timeout_ms=FAST_TIMEOUT_MS, total_timeout_seconds=42.0).run(OPS_FILES, [case])
+        scaled.assert_not_called()
 
 
 if __name__ == "__main__":

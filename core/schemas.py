@@ -144,14 +144,16 @@ class GeneratedFile(_Strict):
 # --- QA (İrem) --------------------------------------------------------------
 
 # Mirrors agents/qa.py (_OPS_WITHOUT_TEST_ID, _EXTRA_FIELDS, ALLOWED_OPS).
-_OPS_WITHOUT_TEST_ID = frozenset({"reload"})
+_OPS_WITHOUT_TEST_ID = frozenset({"reload", "goto"})
 _STEP_EXTRA_FIELDS: dict[str, dict[str, type]] = {
     "fill": {"value": str},
     "select": {"value": str},
     "press": {"key": str},
+    "goto": {"path": str},
     "assert_checked": {"checked": bool},
     "assert_count": {"equals": int},
     "assert_text": {"equals": str},
+    "assert_value": {"equals": str},
 }
 
 
@@ -160,11 +162,12 @@ class TestStep(BaseModel):
     __test__ = False  # not a pytest test class
 
     op: Literal[
-        "reload", "click", "check", "uncheck", "fill", "select", "press",
-        "assert_checked", "assert_count", "assert_text", "assert_visible", "assert_hidden",
-        "assert_enabled", "assert_disabled",
+        "reload", "goto", "click", "check", "uncheck", "hover", "fill", "select", "press",
+        "assert_checked", "assert_count", "assert_text", "assert_value", "assert_visible",
+        "assert_hidden", "assert_enabled", "assert_disabled",
     ]
     test_id: Optional[str] = None
+    path: Optional[StrictStr] = None
     value: Optional[StrictStr] = None
     key: Optional[StrictStr] = None
     checked: Optional[StrictBool] = None

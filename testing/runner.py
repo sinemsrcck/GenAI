@@ -133,10 +133,15 @@ def _wait_for_count(locator, expected: int, timeout_ms: int) -> int:
     return actual
 
 
-def _run_step(page, step: dict, timeout_ms: int) -> None:
+def _run_step(page, step: dict, timeout_ms: int, base_url: str) -> None:
     op = step["op"]
     if op == "reload":
         page.reload(timeout=timeout_ms)
+        return
+    if op == "goto":
+        # agents/qa.py already rejects absolute/protocol-relative paths, so this always
+        # stays within the served app's own origin.
+        page.goto(f"{base_url}/{step['path']}", timeout=timeout_ms)
         return
 
     base_locator = page.locator(_selector(step["test_id"]))
@@ -159,6 +164,8 @@ def _run_step(page, step: dict, timeout_ms: int) -> None:
         locator.check(timeout=timeout_ms)
     elif op == "uncheck":
         locator.uncheck(timeout=timeout_ms)
+    elif op == "hover":
+        locator.hover(timeout=timeout_ms)
     elif op == "press":
         locator.press(step["key"], timeout=timeout_ms)
     elif op == "assert_visible":
@@ -182,6 +189,12 @@ def _run_step(page, step: dict, timeout_ms: int) -> None:
         actual = (locator.text_content(timeout=timeout_ms) or "").strip()
         if actual != step["equals"]:
             raise AssertionError(f"expected text {step['equals']!r}, got {actual!r}")
+    elif op == "assert_value":
+        # Unlike assert_text, this reads the live value of an <input>/<textarea>/<select>
+        # (what the user typed or picked), not its rendered text content.
+        actual = locator.input_value(timeout=timeout_ms)
+        if actual != step["equals"]:
+            raise AssertionError(f"expected value {step['equals']!r}, got {actual!r}")
     else:
         raise TestRunnerError(f"Unsupported op: {op!r}")
 
@@ -260,7 +273,7 @@ class TestRunner:
             page.goto(f"{base_url}/{ENTRY_FILE}", timeout=self.action_timeout_ms)
             for i, step in enumerate(case["steps"]):
                 try:
-                    _run_step(page, step, self.action_timeout_ms)
+                    _run_step(page, step, self.action_timeout_ms, base_url)
                 except PlaywrightTimeoutError as exc:
                     return "failed", f"step[{i}] ({step['op']}) timed out: {str(exc).splitlines()[0]}"
                 except AssertionError as exc:
