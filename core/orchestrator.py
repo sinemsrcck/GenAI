@@ -65,34 +65,15 @@ def _safe_revision_reason(decision: dict, tests: dict, review: dict, *,
 
 def _feature_scopes(requirements: dict) -> list[dict]:
     """Build ordered criteria scopes for the planned incremental Developer contract."""
-    features = requirements.get("features", [])
-    if not isinstance(features, list):
-        raise ValueError("Features must be a list.")
-    if not features:
-        return []
     criteria = {item["id"]: item for item in requirements["acceptance_criteria"]}
-    feature_ids = set()
-    assigned = set()
-    scopes = []
-    for feature in features:
-        if not isinstance(feature, dict):
-            raise ValueError("Each feature must be an object.")
-        feature_id, title, refs = (feature.get(key) for key in ("id", "title", "criteria"))
-        if not isinstance(feature_id, str) or not feature_id.strip() or feature_id in feature_ids:
-            raise ValueError("Feature IDs must be non-empty and unique.")
-        if not isinstance(title, str) or not title.strip() or not isinstance(refs, list) or not refs:
-            raise ValueError("Each feature needs a title and at least one criterion.")
-        feature_ids.add(feature_id)
-        scope = []
-        for ref in refs:
-            if not isinstance(ref, str) or ref not in criteria or ref in assigned:
-                raise ValueError("Each acceptance criterion must belong to exactly one feature.")
-            assigned.add(ref)
-            scope.append(criteria[ref])
-        scopes.append({"id": feature_id, "title": title, "acceptance_criteria": scope})
-    if assigned != criteria.keys():
-        raise ValueError("All acceptance criteria must be assigned to features.")
-    return scopes
+    return [
+        {
+            "id": feature["id"],
+            "title": feature["title"],
+            "acceptance_criteria": [criteria[ref] for ref in feature["criteria"]],
+        }
+        for feature in requirements.get("features", [])
+    ]
 
 
 def run_project(
