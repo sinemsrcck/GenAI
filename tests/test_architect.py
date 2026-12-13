@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from core.llm import LLMRequestError, LLMTruncatedResponseError
 from agents.architect import (
     ArchitectAgent,
     ArchitectAgentError,
@@ -14,8 +15,15 @@ from agents.architect import (
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "developer"
 
 
+EXAMPLES = Path(__file__).resolve().parents[1] / "examples" / "architect"
+
+
 def load_fixture(name):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+
+
+def load_example(name):
+    return json.loads((EXAMPLES / name).read_text(encoding="utf-8"))
 
 
 class ArchitectAgentTestBase(unittest.TestCase):
@@ -85,8 +93,13 @@ class TestSchemaAndRules(ArchitectAgentTestBase):
 
     def test_too_many_files(self):
         files = [{"path": "index.html", "purpose": "x"}] + [
-            {"path": f"part{i}.js", "purpose": "x"} for i in range(6)]
+            {"path": f"part{i}.js", "purpose": "x"} for i in range(10)]
         self.assert_rejected(self.with_files(files), "Too many files")
+
+    def test_ten_files_accepted(self):
+        files = [{"path": "index.html", "purpose": "x"}] + [
+            {"path": f"part{i}.js", "purpose": "x"} for i in range(9)]
+        self.assertEqual(len(self.run_agent(self.with_files(files))["files"]), 10)
 
 
 class TestRequiredTestIds(ArchitectAgentTestBase):
@@ -110,6 +123,99 @@ class TestRequiredTestIds(ArchitectAgentTestBase):
             self.arch_with({"bill_input": "bill-input", "calc_button": "calculate-btn"}), "calc-btn")
 
 
+class TestMultiPage(ArchitectAgentTestBase):
+    def setUp(self):
+        super().setUp()
+        self.requirements = load_example("catalog_requirements.json")
+        self.architecture = load_example("catalog_architecture.json")
+
+    def changed(self, **changes):
+        return json.dumps(dict(self.architecture, **changes))
+
+    def test_valid_plan(self):
+        self.assertEqual(self.run_agent(self.changed()), self.architecture)
+
+    def test_pages_required(self):
+        data = {k: v for k, v in self.architecture.items() if k != "pages"}
+        self.assert_rejected(json.dumps(data), "pages is required")
+        self.assert_rejected(self.changed(pages=[]), "pages is required")
+
+    def test_html_file_missing_from_pages(self):
+        self.assert_rejected(self.changed(pages=self.architecture["pages"][:1]),
+                             "missing HTML files: ['admin.html']")
+
+    def test_test_id_on_no_page(self):
+        test_ids = dict(self.architecture["test_ids"], extra="extra-btn")
+        self.assert_rejected(self.changed(test_ids=test_ids), "on no page: ['extra-btn']")
+
+    def test_single_page_may_list_pages_partially(self):
+        architecture = load_fixture("architecture.json")
+        architecture["pages"] = [{"path": "index.html", "title": "To-Do"}]
+        requirements = load_fixture("requirements.json")
+        self.assertEqual(parse_response(json.dumps(architecture), requirements), architecture)
+
+
+class TestCriteriaCoverage(ArchitectAgentTestBase):
+    def with_coverage(self, coverage):
+        design = dict(self.architecture["design"], criteria_coverage=coverage)
+        return json.dumps(dict(self.architecture, design=design))
+
+    def coverage(self, **changes):
+        base = {c["id"]: ["add-btn"] for c in self.requirements["acceptance_criteria"]}
+        return dict(base, **changes)
+
+    def test_old_single_page_fixture_still_passes(self):
+        self.assertNotIn("criteria_coverage", self.architecture["design"])
+        self.assertNotIn("pages", self.architecture)
+        self.assertEqual(self.run_agent(json.dumps(self.architecture)), self.architecture)
+
+    def test_valid_with_empty_list(self):
+        result = self.run_agent(self.with_coverage(self.coverage(**{"AC-2": []})))
+        self.assertEqual(result["design"]["criteria_coverage"]["AC-2"], [])
+
+    def test_missing_criterion(self):
+        coverage = self.coverage()
+        del coverage["AC-3"]
+        self.assert_rejected(self.with_coverage(coverage), "missing acceptance criteria: ['AC-3']")
+
+    def test_unknown_criterion(self):
+        self.assert_rejected(self.with_coverage(self.coverage(**{"AC-99": []})),
+                             "unknown acceptance criteria: ['AC-99']")
+
+    def test_unknown_test_id(self):
+        # Element names are not test ids.
+        for bad in ("nope", "add_button"):
+            self.assert_rejected(self.with_coverage(self.coverage(**{"AC-1": [bad]})),
+                                 f"unknown test ids: ['{bad}']")
+
+    def test_wrong_types(self):
+        for coverage in (None, [], "AC-1"):
+            self.assert_rejected(self.with_coverage(coverage), "must be an object")
+        for value in ("add-btn", None, [1], [{}], [["add-btn"]]):
+            self.assert_rejected(self.with_coverage(self.coverage(**{"AC-1": value})),
+                                 "must be a list of test id strings")
+
+
+class TestExamples(ArchitectAgentTestBase):
+    def test_example_files_pass(self):
+        for architecture, requirements in (
+            ("todo_architecture.json", load_fixture("requirements.json")),
+            ("catalog_architecture.json", load_example("catalog_requirements.json")),
+        ):
+            with self.subTest(architecture):
+                data = load_example(architecture)
+                self.assertEqual(parse_response(json.dumps(data), requirements), data)
+
+    def test_prompt_examples_pass(self):
+        lines = load_prompt_template().splitlines()
+        examples = [lines[i + 1] for i, line in enumerate(lines) if line.startswith("EXAMPLE OUTPUT")]
+        self.assertEqual(len(examples), 2)
+        for raw in examples:
+            ids = json.loads(raw)["design"]["criteria_coverage"]
+            requirements = {"acceptance_criteria": [{"id": i, "text": "x"} for i in ids]}
+            parse_response(raw, requirements)
+
+
 class TestLLMFailure(ArchitectAgentTestBase):
     def test_llm_exception_wrapped(self):
         llm = mock.Mock(side_effect=TimeoutError("request timed out"))
@@ -117,6 +223,52 @@ class TestLLMFailure(ArchitectAgentTestBase):
             ArchitectAgent(llm).run(self.requirements)
         self.assertIn("LLM call failed: request timed out", str(ctx.exception))
         self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
+
+
+class TestRetry(ArchitectAgentTestBase):
+    def setUp(self):
+        super().setUp()
+        self.valid = json.dumps(self.architecture)
+        self.invalid = json.dumps(dict(self.architecture, test_ids={}))
+
+    def test_valid_answer_is_not_retried(self):
+        llm = mock.Mock(return_value=self.valid)
+        ArchitectAgent(llm).run(self.requirements)
+        llm.assert_called_once()
+
+    def test_retry_sends_the_error_and_succeeds(self):
+        llm = mock.Mock(side_effect=[self.invalid, self.valid])
+        self.assertEqual(ArchitectAgent(llm).run(self.requirements), self.architecture)
+        self.assertEqual(llm.call_count, 2)
+        first, second = (call.args[0] for call in llm.call_args_list)
+        self.assertTrue(second.startswith(first))
+        self.assertIn("test_ids must not be empty", second[len(first):])
+
+    def test_second_failure_reports_both_errors(self):
+        llm = mock.Mock(side_effect=[self.invalid, "not json", self.valid])
+        with self.assertRaises(ArchitectAgentError) as ctx:
+            ArchitectAgent(llm).run(self.requirements)
+        self.assertEqual(llm.call_count, 2)
+        self.assertIn("test_ids must not be empty", str(ctx.exception))
+        self.assertIn("not valid JSON", str(ctx.exception))
+
+    def test_llm_errors_are_not_retried(self):
+        for error in (TimeoutError("timed out"), LLMRequestError("HTTP 413"),
+                      LLMRequestError("HTTP 429"), LLMTruncatedResponseError("cut off")):
+            with self.subTest(error=error):
+                llm = mock.Mock(side_effect=[error, self.valid])
+                with self.assertRaises(ArchitectAgentError) as ctx:
+                    ArchitectAgent(llm).run(self.requirements)
+                llm.assert_called_once()
+                self.assertIs(ctx.exception.__cause__, error)
+
+    def test_llm_error_on_retry_is_raised(self):
+        error = LLMRequestError("HTTP 429")
+        llm = mock.Mock(side_effect=[self.invalid, error])
+        with self.assertRaises(ArchitectAgentError) as ctx:
+            ArchitectAgent(llm).run(self.requirements)
+        self.assertEqual(llm.call_count, 2)
+        self.assertIs(ctx.exception.__cause__, error)
 
 
 class TestPrompt(ArchitectAgentTestBase):
