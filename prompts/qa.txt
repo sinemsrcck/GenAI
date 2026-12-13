@@ -7,18 +7,26 @@ Rules:
 2. Every step must refer to an element by its data-testid value, taken only from REQUIRED TEST IDS. Never invent a selector, CSS class, id, or text-based locator.
 3. Each step is one of the following operations:
    - "click": click the element at "test_id".
-   - "fill": type "value" into the element at "test_id".
+   - "fill": type "value" into a text <input> or <textarea> at "test_id". Never use "fill" on a <select>; use "select" instead.
+   - "select": choose the <option> whose value attribute equals "value" in the <select> dropdown at "test_id".
    - "check": set the checkbox at "test_id" to checked.
    - "uncheck": set the checkbox at "test_id" to unchecked.
    - "press": press keyboard key "key" while the element at "test_id" is focused.
    - "reload": reload the page. Has no "test_id".
    - "assert_visible": the element at "test_id" is visible on the page.
    - "assert_hidden": the element at "test_id" is not visible or not present.
+   - "assert_enabled": the element at "test_id" is enabled (not greyed out / not disabled).
+   - "assert_disabled": the element at "test_id" is disabled (for example, a "Borrow" button when stock is 0).
    - "assert_checked": the checkbox at "test_id" has checked state equal to boolean "checked".
    - "assert_count": the number of elements matching "test_id" equals integer "equals".
    - "assert_text": the text content of the element at "test_id" equals string "equals".
 4. Use "reload" to test that state survives a page refresh (for example, data saved in storage).
-5. Write complete, concrete steps. Do not leave placeholders such as "..." or "TODO".
+5. Every action that changes something the user can see must be followed by an assertion that checks the actual new state, not just that the action ran without error:
+   - Adding/deleting an item: assert the new count with "assert_count" (and, for add, that the item's text is correct with "assert_text").
+   - Editing an item: assert_text on the edited field after the change.
+   - Any action that changes a counter, total or statistic shown elsewhere on the page (for example borrowing/returning a book changes an "available copies" count): assert_text (or assert_count) on that counter/statistic too, not just on the item you acted on.
+   - A disabled control (for example a "Borrow" button on a book with 0 copies left) must be checked with "assert_disabled", not assumed.
+6. Write complete, concrete steps. Do not leave placeholders such as "..." or "TODO".
 
 Output format:
 - Return only one valid JSON object. Do not use Markdown, code fences or any explanation before or after it.

@@ -147,6 +147,7 @@ class GeneratedFile(_Strict):
 _OPS_WITHOUT_TEST_ID = frozenset({"reload"})
 _STEP_EXTRA_FIELDS: dict[str, dict[str, type]] = {
     "fill": {"value": str},
+    "select": {"value": str},
     "press": {"key": str},
     "assert_checked": {"checked": bool},
     "assert_count": {"equals": int},
@@ -159,8 +160,9 @@ class TestStep(BaseModel):
     __test__ = False  # not a pytest test class
 
     op: Literal[
-        "reload", "click", "check", "uncheck", "fill", "press",
+        "reload", "click", "check", "uncheck", "fill", "select", "press",
         "assert_checked", "assert_count", "assert_text", "assert_visible", "assert_hidden",
+        "assert_enabled", "assert_disabled",
     ]
     test_id: Optional[str] = None
     value: Optional[StrictStr] = None
