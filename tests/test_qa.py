@@ -271,15 +271,19 @@ class TestStepValidation(QAAgentTestBase):
 
     def test_goto_rejects_absolute_url(self):
         self.assert_rejected(self.replace_steps([{"op": "goto", "path": "https://evil.example/"}]),
-                              "path must be a relative path")
+                              "alternate data stream")
 
     def test_goto_rejects_protocol_relative_path(self):
         self.assert_rejected(self.replace_steps([{"op": "goto", "path": "//evil.example/"}]),
-                              "path must be a relative path")
+                              "must be relative")
+
+    def test_goto_rejects_path_traversal(self):
+        self.assert_rejected(self.replace_steps([{"op": "goto", "path": "../secret.html"}]),
+                              "must not contain '..'")
 
     def test_goto_rejects_blank_path(self):
         self.assert_rejected(self.replace_steps([{"op": "goto", "path": "   "}]),
-                              "path must be a relative path")
+                              "ending with a space or dot")
 
     def test_goto_accepts_relative_path(self):
         cases = self.run_agent(self.replace_steps([{"op": "goto", "path": "pages/about.html"}]))
