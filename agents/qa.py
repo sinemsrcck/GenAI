@@ -17,6 +17,8 @@ import re
 from pathlib import Path
 from typing import Callable, Optional
 
+from core.schemas import check_safe_path
+
 DEFAULT_PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "qa.txt"
 
 LLMCallable = Callable[[str], str]
@@ -153,9 +155,10 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set) -> dict:
             _check_utf8(value, f"{prefix}.{field}")
 
     if op == "goto":
-        path = step["path"]
-        if not path.strip() or "://" in path or path.startswith("//"):
-            raise QAAgentError(f"{prefix} (goto).path must be a relative path within the app: {path!r}")
+        try:
+            check_safe_path(step["path"])
+        except ValueError as exc:
+            raise QAAgentError(f"{prefix} (goto).{exc}") from exc
     return step
 
 
