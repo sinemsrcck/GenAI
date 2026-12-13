@@ -111,7 +111,8 @@ class TestSuccess(DeveloperAgentTestBase):
         self.assertEqual(self.run_agent(files, architecture=architecture), files)
         (prompt,) = self.llm.prompts
         for part in ("put the CSS in a <style> element", "put the JavaScript in a <script> element",
-                     "Data integrity:", "#800020", "This is the last code file"):
+                     "Data integrity:", "This is the last code file",
+                     "Derive the look from this particular app", "always come first", "prefers-reduced-motion", "4.5:1"):
             self.assertIn(part, prompt)
 
     def test_several_pages_and_scripts_follow_depends_on(self):
@@ -193,7 +194,7 @@ class TestPrompt(DeveloperAgentTestBase):
         self.assertNotIn("task_input: todo-input", rule)
 
     def test_rules_are_sent_only_where_they_apply(self):
-        for text, owner in (("#800020", self.css), ("prefers-reduced-motion", self.css), ("Data integrity:", self.js),
+        for text, owner in (("Derive the look from this particular app", self.css), ("prefers-reduced-motion", self.css), ("Data integrity:", self.js),
                             ("never with innerHTML", self.js), ("<!DOCTYPE html>, the lang attribute", self.html)):
             for prompt in self.llm.prompts:
                 with self.subTest(text=text):
@@ -212,11 +213,47 @@ class TestPrompt(DeveloperAgentTestBase):
             self.assertNotIn(word, rules.replace("frameworks, libraries", ""))
 
     def test_design_rules_kept(self):
-        for text in ("#DDF3E8", "#800020", "#590016", "#F5EBDD", "#C4E8D5", "#FAF1E5", "#F0E4D4", "#52705F", "#292929",
-                     "take priority over these defaults", ":focus-visible", "4.5:1", "320px"):
+        for text in (":focus-visible", "prefers-reduced-motion", "4.5:1", "at least 3:1", "Never show a state by color alone",
+                     "320px", "No horizontal scrolling", "custom properties in :root", "Load no external resource"):
             self.assertIn(text, self.css)
         self.assertIn("not one template for every app", self.html)
         self.assertIn("from the app's real state", self.html)
+
+    def test_design_is_chosen_for_the_app(self):
+        for text in ("its subject, its purpose, who uses it", "instead of a generic template look",
+                     "colors, theme, style, typography or layout always come first"):
+            self.assertIn(text, self.css)
+        self.assertIn("the colors are decided in the CSS", self.html)
+        self.assertIn("Leave colors and other styling to the CSS", self.js)
+
+    def test_prompts_prescribe_no_palette_or_font(self):
+        for path in sorted((ROOT / "prompts").glob("developer*.txt")):
+            rules = path.read_text(encoding="utf-8")
+            with self.subTest(path=path.name):
+                self.assertNotRegex(rules, r"#[0-9A-Fa-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(")
+                self.assertNotRegex(rules.lower(), r"\b(?:mint|burgundy|cream|pastel|blue|green|red|purple|orange|pink|brown|"
+                                                   r"teal|beige|serif|georgia|palatino|segoe|roboto|daylight)\b")
+
+    def test_user_design_wishes_reach_the_css(self):
+        self.requirements["description"] = "A timer. Use a black background with orange buttons and a monospace font."
+        self.run_agent()
+        self.assertEqual(self.llm.requested[-1], "style.css")
+        css = self.llm.prompts[-1]
+        self.assertLess(css.index("orange buttons"), css.index("always come first"))
+
+    def test_second_stylesheet_continues_the_design_of_the_first(self):
+        html = HTML.replace("</head>", '<link rel="stylesheet" href="admin.css"></head>')
+        base = ":root { --main: #123456; }\nbody { font-family: Verdana, sans-serif; }\n.page { margin: 7px; }"
+        files = [{"path": "index.html", "content": html}, {"path": "style.css", "content": base},
+                 {"path": "admin.css", "content": ".row { color: var(--main); }"}, {"path": "app.js", "content": JS}]
+        architecture = dict(self.architecture, files=[{"path": f["path"], "purpose": "x"} for f in files])
+        self.assertEqual(self.run_agent(files, architecture=architecture), files)
+        self.assertEqual(self.llm.requested, ["index.html", "app.js", "style.css", "admin.css"])
+        first, second = self.llm.prompts[2:]
+        self.assertNotIn("Continue this design", first)
+        for text in ("Continue this design", "--main: #123456", "font-family: Verdana, sans-serif"):
+            self.assertIn(text, second)
+        self.assertNotIn("margin: 7px", second)
 
     def test_custom_template_and_unknown_marker(self):
         build = lambda template: build_prompt(self.requirements, self.architecture, "app.js", template=template)  # noqa: E731

@@ -5,17 +5,13 @@ Coverage:
 
 Responsive: the layout must work from 320px wide phones to desktop screens. Use media queries so that columns stack on small screens. Do not give an element a fixed or minimum width that is larger than its container on a 320px screen; write minmax(min(240px, 100%), 1fr) and min-width: 0 where needed. Let long text wrap. No horizontal scrolling.
 
-Design (preferences in REQUIREMENTS for colors, theme, style or layout take priority over these defaults):
-- Default style: a calm, modern "digital planner" look with pastel mint surfaces, cream cards and burgundy accents.
-- Define the colors once as custom properties in :root and use the variables everywhere. Default palette:
-  - Page background (pastel mint): #DDF3E8; let it show on large surfaces
-  - Primary (burgundy): #800020 for primary buttons, key accents, icons and one or two highlight cards; hover and active: #590016
-  - Cream: #F5EBDD, light cream: #FAF1E5 and dark cream: #F0E4D4 for cards, list items, borders and tracks
-  - Supporting mint: #C4E8D5 for secondary cards, borders and completed or positive states
-  - Text: #292929; secondary text: #52705F
-- Cards: rounded corners (about 12-28px), soft shadows and consistent padding. On wide screens cards may form an asymmetric grid. Keep the content in a centered max-width that suits the layout (about 1200-1280px for dashboards, narrower for compact tools).
-- Typography: headings in a serif system stack ("Iowan Old Style", "Palatino Linotype", Georgia, serif), body text in system-ui, -apple-system, "Segoe UI", Roboto, sans-serif. Clear size hierarchy, readable line height. Load no external resource.
+Design:
+- Wishes in REQUIREMENTS for colors, theme, style, typography or layout always come first. Follow them exactly and build the rest of the design around them. The points below decide only what they leave open.
+- Derive the look from this particular app: its subject, its purpose, who uses it and in what situation. Before writing, settle on one clear visual idea and let it decide the palette, the typography, the shapes (corners, borders, shadows) and the density together. Make a deliberate choice for this app instead of a generic template look or the most obvious color for its subject.
+- Keep the palette small and coherent: a background, one or two surface colors, text colors, a main color for primary actions and at most one accent, plus clearly different colors for success, warning and error states where the app has them. Define all colors once as custom properties in :root and use the variables everywhere. Set color-scheme to match a light or dark design, so that native form controls fit.
+- Give cards, controls and dialogs one consistent shape, padding and depth. Keep the content in a centered max-width that suits the layout (about 1200-1280px for dashboards, narrower for compact tools). On wide screens cards may form an asymmetric grid.
+- Typography: choose font stacks from fonts that are already installed on common systems, fitting the character of the app, and end each stack with a generic family. Clear size hierarchy, readable line height. Load no external resource.
 - Visible hover states and a clear :focus-visible style for every control. Short transitions, switched off under prefers-reduced-motion.
-- Contrast: text at least 4.5:1, focus indicators at least 3:1. Use #F5EBDD or #FAF1E5 text on burgundy, #292929 or #800020 on mint and cream; use #52705F only on #DDF3E8, #F5EBDD, #FAF1E5 or white.
+- Contrast: text at least 4.5:1 (large text 3:1), control borders and focus indicators at least 3:1 against what is behind them. Check every pair you use, also buttons in their hover state, badges, placeholders and text on colored surfaces, and change the color if a pair falls short. Never show a state by color alone.
 
 Economy: group selectors that share declarations, use shorthand properties, and do not repeat a declaration that is already inherited or set by a shared class.
