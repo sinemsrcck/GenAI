@@ -9,11 +9,11 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from agents.build_plan import check_file, make_plan
 from agents.developer import (
     DeveloperAgent,
     DeveloperAgentError,
     build_prompt,
-    check_file,
     load_prompt_template,
 )
 from core.schemas import validate_output
@@ -323,7 +323,8 @@ class TestConsistency(DeveloperAgentTestBase):
         self.assertIn("nope", logs.output[0])
 
     def test_page_links(self):
-        check = lambda html: [f.message for f in check_file(self.architecture, "index.html", html, [])]  # noqa: E731
+        check = lambda html: [f.message for f in check_file(
+            make_plan(self.requirements, self.architecture), "index.html", html, {})]  # noqa: E731
         self.assertEqual(check(HTML), [])
         self.assertIn("'https://cdn.example/x.js'", check(HTML + '<script src="https://cdn.example/x.js"></script>')[0])
         self.assertIn("No page loads 'style.css'", check(HTML.replace("<link", "<meta"))[0])

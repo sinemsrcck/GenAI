@@ -21,6 +21,7 @@ from agents.file_generation import (
     test_id_status,
     unused_file_findings,
 )
+from core.llm import LLMIncompleteResponseError, LLMRequestError, LLMTruncatedResponseError
 from tests.file_llm import file_answer, requested_path
 
 JS = 'const label = `Mark "${task.text}" as done`;\nconst re = /\\d+\\n/;\n// 100% {{X}} <<<'
@@ -116,6 +117,42 @@ class TestGenerateFile(unittest.TestCase):
         self.assertIn("cut off", self.prompt(1))
         self.assertIn("clearly shorter", self.prompt(1))
 
+    def test_token_limit_uses_the_same_single_retry(self):
+        cut = LLMTruncatedResponseError("LLM output was cut off at the token limit.")
+        self.assertEqual(self.run_with(cut, self.GOOD), "good();")
+        self.assertIn("clearly shorter", self.prompt(1))
+        for second in (LLMTruncatedResponseError("again"), self.GOOD[:-5], "bad"):
+            with self.subTest(second=second), self.assertRaises(FileGenerationError) as ctx:
+                self.run_with(cut, second, self.GOOD)
+            self.assertEqual(self.llm.call_count, 2)
+            self.assertIn("first attempt: The answer was cut off: LLM output", str(ctx.exception))
+        with self.assertRaises(FileGenerationError) as ctx:
+            self.run_with("bad", cut, self.GOOD)
+        self.assertEqual(self.llm.call_count, 2)
+        self.assertIs(ctx.exception.__cause__, cut)  # the orchestrator classifies by cause
+
+    def test_token_limit_during_a_consistency_retry_keeps_the_usable_version(self):
+        with self.assertLogs("agents.file_generation", "WARNING"):
+            self.assertEqual(self.checked({"v1": [Finding("maybe")]}, "v1", LLMTruncatedResponseError("x")), "v1")
+
+    def test_other_llm_errors_are_not_retried(self):
+        for error in (LLMRequestError("HTTP 413"), LLMIncompleteResponseError("content filter")):
+            with self.subTest(error=error), self.assertRaises(FileGenerationError) as ctx:
+                self.run_with(error, self.GOOD)
+            self.assertEqual(self.llm.call_count, 1)
+            self.assertIs(ctx.exception.__cause__, error)
+
+    def test_real_text_mode_is_active_and_restored(self):
+        seen = []
+
+        def llm(prompt):
+            seen.append(fg.shared_llm._json_mode())
+            return self.GOOD
+
+        with mock.patch.dict("os.environ", {"LLM_JSON_MODE": "1"}):
+            generate_file(llm, "PROMPT", "app.js")
+            self.assertEqual((seen, fg.shared_llm._json_mode()), ([False], True))
+
     def test_two_invalid_answers(self):
         with self.assertRaises(FileGenerationError) as ctx:
             self.run_with("bad", self.GOOD[:-5], self.GOOD)
@@ -195,7 +232,7 @@ class TestGenerateFile(unittest.TestCase):
             seen.append(len(active))
             return next(answers)
 
-        with mock.patch.object(fg.shared_llm, "text_mode", text_mode, create=True):
+        with mock.patch.object(fg.shared_llm, "text_mode", text_mode):
             generate_file(llm, "PROMPT", "app.js")
         self.assertEqual((seen, active), ([1, 1], []))
 
@@ -317,6 +354,28 @@ class TestOrderAndContext(unittest.TestCase):
             self.assertIn(part, text)
         for part in ("--gone", "opacity", "padding: 13px", "@import"):  # no component rules, no comments
             self.assertNotIn(part, text)
+
+    def test_stylesheet_gets_the_interface_of_a_script_not_its_code(self):
+        js = """function row(task) {
+  const li = document.createElement('li');
+  li.className = 'task wide';
+  li.classList.add("new");
+  const button = document.createElement("button");
+  button.setAttribute('class', 'btn ghost');
+  button.setAttribute('aria-pressed', 'true'); button.setAttribute('data-testid', 'x');
+  li.classList.toggle('done', task.done); panel.hidden = !open; bar.style.width = secret() + '%';
+  box.innerHTML = `<span class="tag ${task.kind}">x</span>`;
+}
+function other() { const li = document.createElement('li'); document.querySelectorAll('.task .btn'); }"""
+        for depends_on in ([], ["app.js"]):
+            text = build_context("style.css", [f("app.js", js)], depends_on=depends_on)
+            for part in ("elements it creates: li.task.wide.new, button.btn.ghost, li, span.tag",
+                         "classes it switches: done, new", "attributes it sets: aria-pressed, hidden",
+                         "selectors it uses: .task .btn", "inline styles it sets: width"):
+                self.assertIn(part, text)
+            self.assertNotIn("secret", text)
+        self.assertIn("secret", build_context("b.js", [f("app.js", js)], depends_on=["app.js"]))
+        self.assertNotIn("elements it creates", build_context("index.html", [f("app.js", js)]))
 
     def test_design_is_only_sent_to_stylesheets(self):
         for path in ("index.html", "app.js"):

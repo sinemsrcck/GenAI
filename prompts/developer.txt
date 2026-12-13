@@ -10,7 +10,7 @@ GENERAL RULES
 5. Write complete code. Do not leave TODO comments, placeholders, stubs or "..." anywhere.
 6. Be economical: indent with 2 spaces, share repeated code, leave out dead code and comments that only restate the code. Never save space by dropping a feature, validation, accessibility or a data-testid.
 
-REQUIREMENTS:
+{{FEATURE_TASK}}REQUIREMENTS:
 {{REQUIREMENTS}}
 
 ARCHITECTURE:

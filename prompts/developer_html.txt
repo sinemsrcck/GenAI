@@ -8,7 +8,7 @@ Structure:
 - Draw icons with small inline SVGs marked aria-hidden="true" that use currentColor; the colors are decided in the CSS.
 - With several pages, use the same header and navigation on each and link the pages to each other.
 
-Test ids (ARCHITECTURE.test_ids maps element names to data-testid values):
+{{PAGE}}Test ids (ARCHITECTURE.test_ids maps element names to data-testid values):
 - Add data-testid="<value>" with the exact value to every listed element that is part of this page's markup. Elements that JavaScript creates (such as list items and the buttons inside them) get theirs in the JavaScript.
 - If a row and its text have separate test ids, put the text id on the element that contains only that text. The same applies to a displayed number: only the number, without a label or unit.
 
