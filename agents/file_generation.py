@@ -13,15 +13,15 @@ Typical use:
     prompt = my_prompt + output_instructions(path)
     content = generate_file(llm, prompt, path, check=my_check)
 
-``generate_file`` asks the model again at most once. Failed LLM calls are not retried here,
-that is the job of core/llm.py. Nothing in this module writes to disk.
+``generate_file`` asks the model again at most once, also when core/llm.py reports that the answer hit
+the output token limit. Other failed LLM calls are not retried here, that is the job of core/llm.py.
+Nothing in this module writes to disk.
 """
 
 import json
 import logging
 import re
 from collections import Counter
-from contextlib import nullcontext
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import PurePosixPath, PureWindowsPath
@@ -183,6 +183,9 @@ def generate_file(
     - no usable answer, or a ``required`` finding is still there: FileGenerationError;
     - only other findings are left: the better version is returned and the findings are logged.
 
+    An answer that was cut off (no end marker, or LLMTruncatedResponseError) is an invalid answer: it
+    uses this same retry, with a request for shorter code.
+
     Returns None only for a NO CHANGE answer with ``allow_no_change=True``. An LLM call that fails is
     never retried here; its exception is kept as ``__cause__``.
     """
@@ -191,7 +194,11 @@ def generate_file(
 
     for attempt in (1, 2):
         try:
-            raw = _call(llm, prompt)
+            content = parse_file_output(_call(llm, prompt), path, allow_no_change)
+        except FileOutputError as exc:
+            problems.append(str(exc))
+            retry_prompt = _retry_prompt(prompt, [str(exc)], truncated=exc.truncated)
+            last_error = exc
         except FileGenerationError as exc:
             if usable:
                 _logger.warning("%s: retry failed (%s); keeping the first version.", path, exc)
@@ -200,12 +207,6 @@ def generate_file(
                 raise FileGenerationError(
                     f"{exc} (during the retry; first attempt: {problems[0]})") from exc.__cause__
             raise
-        try:
-            content = parse_file_output(raw, path, allow_no_change)
-        except FileOutputError as exc:
-            problems.append(str(exc))
-            retry_prompt = _retry_prompt(prompt, [str(exc)], truncated=exc.truncated)
-            last_error = exc
         else:
             if content is None:
                 return None
@@ -227,18 +228,19 @@ def generate_file(
         _logger.warning("%s: accepted with %d unconfirmed finding(s): %s", path, count,
                         "; ".join(f.message for f in findings))
         return content
+    if last_error is not None and isinstance(last_error.__cause__, shared_llm.LLMTruncatedResponseError):
+        last_error = last_error.__cause__  # callers classify the failure by its cause
     raise FileGenerationError(
         f"{path}: output was still invalid after one retry: {problems[1]} (first attempt: {problems[0]})"
     ) from last_error
 
 
 def _call(llm: LLMCallable, prompt: str) -> str:
-    # core.llm.text_mode() switches JSON mode off for this call only. Until it exists,
-    # raw output works only while LLM_JSON_MODE is off.
-    text_mode = getattr(shared_llm, "text_mode", nullcontext)
     try:
-        with text_mode():
+        with shared_llm.text_mode():  # JSON mode off for this call only
             return llm(prompt)
+    except shared_llm.LLMTruncatedResponseError as exc:
+        raise FileOutputError(f"The answer was cut off: {exc}", truncated=True) from exc
     except Exception as exc:
         raise FileGenerationError(f"LLM call failed: {exc}") from exc
 
@@ -454,10 +456,11 @@ _KIND_ORDER = {"html": 0, "js": 1, "other": 2, "css": 3}
 
 
 def dependencies(planned_files: list) -> dict:
-    """{path: [paths]} from an optional ``depends_on`` list in architecture.files entries.
+    """{path: [paths]} from ``depends_on`` in architecture.files (PlannedFile in core/schemas.py).
 
-    The shared schema does not have this field yet; entries without it, unknown paths and
-    self references are ignored.
+    The field is optional (default: no dependencies). The schema only accepts exact paths of other
+    planned files. For callers that pass unvalidated entries, unknown paths and self references are
+    ignored here instead of raising.
     """
     known = {normalize_path(f["path"]): f["path"] for f in planned_files}
     result = {}
@@ -496,6 +499,40 @@ def _summary(path: str, content: str) -> str:
         if values:
             lines.append(f"{label}: {', '.join(values)}")
     return "\n".join(lines) or "(no shared names found)"
+
+
+_JS_CREATED = re.compile(r"([\w$]+)\s*=\s*document\.createElement\(\s*[\"'`]([\w-]+)[\"'`]\s*\)")
+_JS_MARKUP = re.compile(rf"<([a-z][\w-]*)\b[^<>]*?\bclass={_Q}([^\"'`$\\]+)")
+_JS_SELECTOR = re.compile(r"(?:querySelector(?:All)?|closest|matches)\(\s*([\"'`])(.+?)\1\s*\)")
+_JS_ATTRIBUTE = re.compile(r"setAttribute\(\s*[\"'`]((?:aria|data)-[\w-]+|hidden|disabled)[\"'`]")
+
+
+def _style_interface(code: str) -> str:
+    """What a stylesheet needs to know about a script, instead of its code."""
+    elements = {}  # "li.task.done", in order of appearance
+    created = list(_JS_CREATED.finditer(code))
+    for i, m in enumerate(created):
+        name, tag = m.groups()
+        # The statements about this variable, up to where its name is used for a new element.
+        end = next((n.start() for n in created[i + 1:] if n.group(1) == name), len(code))
+        own = re.findall(rf"(?<![\w$.]){re.escape(name)}\.(?:className\s*\+?=|classList\.add\(|"
+                         rf"setAttribute\(\s*[\"'`]class[\"'`]\s*,)[^;\n]*", code[m.end():end])
+        classes = [c for text in own for literal in re.findall(r"[\"'`]([^\"'`$]*)[\"'`$]", text)
+                   for c in literal.split() if re.fullmatch(r"[A-Za-z_][\w-]*", c) and c != "class"]
+        elements[".".join([tag, *dict.fromkeys(classes)])] = None
+    for tag, classes in _JS_MARKUP.findall(code):
+        elements[".".join([tag, *classes.split()])] = None
+    switched = {c for call in _JS_CLASS_LIST.findall(code) for c in re.findall(r"[\"'`]([\w-]+)[\"'`]", call)}
+    attributes = set(_JS_ATTRIBUTE.findall(code)) - {"data-testid"}
+    attributes |= {a for a in ("hidden", "disabled") if re.search(rf"\.{a}\s*=[^=]", code)}
+    lines = []
+    for label, values in (("elements it creates", elements), ("classes it switches", sorted(switched)),
+                          ("attributes it sets", sorted(attributes)),
+                          ("selectors it uses", sorted({s for _, s in _JS_SELECTOR.findall(code)})),
+                          ("inline styles it sets", sorted(set(re.findall(r"\.style\.(\w+)\s*=", code))))):
+        if values:
+            lines.append(f"{label}: {', '.join(values)}")
+    return "\n".join(lines)
 
 
 _MAX_DESIGN_CHARS = 4000
@@ -546,7 +583,8 @@ def build_context(path: str, files: list, depends_on: Iterable[str] = (),
 
     Files that matter most for ``path`` are included in full while they fit in ``max_chars``;
     the rest is reduced to a list of names; for a stylesheet, other stylesheets also show their
-    design (custom properties, base rules, common shapes). ``files`` may contain ``path`` itself; it is skipped.
+    design (custom properties, base rules, common shapes), and scripts are always reduced to the
+    elements, classes and selectors they use, even if ``depends_on`` names them. ``files`` may contain ``path`` itself; it is skipped.
     """
     kind, depends_on = file_kind(path), set(depends_on)
     others = [f for f in files if f["path"] != path]
@@ -556,6 +594,8 @@ def build_context(path: str, files: list, depends_on: Iterable[str] = (),
     def rank(f):
         """0 = needed, 1 = useful, None = names are enough."""
         other = file_kind(f["path"])
+        if kind == "css" and other == "js":
+            return None  # _style_interface says what a stylesheet needs
         if f["path"] in depends_on:
             return 0
         if kind == "html":  # the first page shows the shared header and navigation
@@ -575,7 +615,10 @@ def build_context(path: str, files: list, depends_on: Iterable[str] = (),
             blocks.append(f"=== {f['path']} ===\n{f['content']}\n=== end of {f['path']} ===")
         else:
             summary = _summary(f["path"], f["content"])
-            design = _design_summary(f["path"], f["content"]) if kind == file_kind(f["path"]) == "css" else ""
+            other = file_kind(f["path"])
+            if kind == "css" and other == "js":
+                summary = "\n".join(filter(None, (summary, _style_interface(f["content"]))))
+            design = _design_summary(f["path"], f["content"]) if kind == other == "css" else ""
             blocks.append(f"=== {f['path']} ({'names and design' if design else 'names only'}) ===\n{summary}"
                           + (f"\n{design}" if design else ""))
     return "\n\n".join(blocks) or "(none yet)"
