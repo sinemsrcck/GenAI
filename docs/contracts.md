@@ -53,6 +53,15 @@ Ceren: final_result
 
 Each `required_test_ids` value must match `^[a-z0-9-]+$` and be unique. The Architect must use every value unchanged as a `test_ids` value; otherwise `parse_response` raises `ArchitectAgentError` naming the missing values.
 
+### Manager rules
+
+These are checked by `agents/manager.py`, not by the schema.
+
+- `id`, `description` and every acceptance criterion's `id` and `text` are not blank, and criterion ids are unique.
+- For now the Manager rejects a non-empty `features` list; an empty list is accepted.
+
+If an answer fails validation, `ManagerAgent.run()` asks the model once more, with the problem added to the prompt. If that answer also fails, `ManagerAgentError` reports both errors, without quoting model output. Failed LLM calls (timeout, HTTP errors, cut-off output) are not retried by the agent.
+
 ### Features
 
 The order of `features` is the development order. An empty or missing list means the app is built in one step. When the list is not empty:

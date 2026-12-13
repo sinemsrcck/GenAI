@@ -7,10 +7,18 @@ from core import llm as shared_llm
 from core.schemas import LLMCallable, SchemaValidationError, validate_output
 
 DEFAULT_PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "manager.txt"
+MAX_RETRY_DETAIL_CHARS = 1500
 
 
 class ManagerAgentError(Exception):
-    """Raised for invalid requests or failed requirements generation."""
+    """Raised for invalid requests or failed requirements generation.
+
+    ``detail`` may quote model output: it is only sent back to the model on a retry.
+    """
+
+    def __init__(self, message: str, detail: str | None = None):
+        super().__init__(message)
+        self.detail = detail
 
 
 def build_prompt(request: str, template: str | None = None) -> str:
@@ -43,11 +51,18 @@ def parse_response(raw: str) -> dict:
     except (ValueError, RecursionError):
         raise ManagerAgentError("LLM response is not valid JSON.") from None
 
+    # Checked before the schema, so a retry removes the field instead of repairing it.
+    # The orchestrator cannot build feature by feature yet.
+    if isinstance(data, dict) and data.get("features"):
+        raise ManagerAgentError('Requirements must not contain a "features" field; remove it.')
+
     try:
         requirements = validate_output("requirements", data)
-    except SchemaValidationError:
+    except SchemaValidationError as exc:
         # Schema errors may contain model-supplied keys or values.
-        raise ManagerAgentError("LLM response does not match the requirements schema.") from None
+        raise ManagerAgentError(
+            "LLM response does not match the requirements schema.", detail=str(exc)
+        ) from None
 
     if not requirements["id"].strip() or not requirements["description"].strip():
         raise ManagerAgentError("Requirements id and description must be non-empty.")
@@ -70,11 +85,34 @@ class ManagerAgent:
         self.llm = shared_llm.llm if llm is None else llm
         self.prompt_template = prompt_template
 
-    def run(self, request: str) -> dict:
-        """Make one model call and return a Requirements-compatible dict."""
-        prompt = build_prompt(request, self.prompt_template)
+    def _ask(self, prompt: str) -> str:
         try:
-            raw = self.llm(prompt)
+            return self.llm(prompt)
         except Exception:
             raise ManagerAgentError("LLM call failed while generating requirements.") from None
-        return parse_response(raw)
+
+    def run(self, request: str) -> dict:
+        """Return a Requirements-compatible dict.
+
+        An answer that fails validation is retried once, with the error appended to the
+        prompt. A failed LLM call is not retried.
+        """
+        prompt = build_prompt(request, self.prompt_template)
+        raw = self._ask(prompt)
+        try:
+            return parse_response(raw)
+        except ManagerAgentError as exc:
+            first = exc
+        reason = (first.detail or str(first))[:MAX_RETRY_DETAIL_CHARS]
+        raw = self._ask(
+            f"{prompt}\n\nYOUR PREVIOUS ANSWER WAS REJECTED:\n{reason}\n"
+            "Return a new, complete JSON object that fixes this problem."
+        )
+        try:
+            return parse_response(raw)
+        except ManagerAgentError as second:
+            # Raised inside the except block: the orchestrator classifies it by its context.
+            raise ManagerAgentError(
+                f"Requirements are still invalid after one retry. "
+                f"First attempt: {first} Second attempt: {second}"
+            ) from None
