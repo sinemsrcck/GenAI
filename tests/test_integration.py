@@ -29,7 +29,7 @@ from agents.reviewer import ReviewerAgent
 from core.revision_policy import decide_revision
 from core.schemas import validate_output
 from evaluation.compare import multi_agent_system
-from tests.file_llm import FileLLM
+from tests.file_llm import FileLLM, file_answer, requested_path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEV_FIXTURES = ROOT / "tests" / "fixtures" / "developer"
@@ -107,6 +107,9 @@ class TestManagerOrchestratorIntegration(unittest.TestCase):
             roles.append(role)
             if role == "Revision Agent":
                 self.assertIn("expected text", prompt)
+            if role in ("Developer Agent", "Revision Agent"):  # raw code, one file per call
+                path = requested_path(prompt)
+                return file_answer(path, next(f["content"] for f in answers[role]["files"] if f["path"] == path))
             return json.dumps(answers[role])
 
         result = run_project(request, llm=fake_llm)
@@ -164,7 +167,7 @@ class TestDeveloperIntegration(unittest.TestCase):
 
         for name, files in (("from the Developer", developed), ("original buggy app", before)):
             with self.subTest(files=name):
-                rev_llm = mock.Mock(return_value=json.dumps({"files": fixes}))
+                rev_llm = FileLLM(fixes)
                 result = RevisionAgent(rev_llm).run(self.requirements, architecture, files, test_report, review_report)
 
                 self.assertEqual(validate_output("files", result["files"]), result["files"])
@@ -196,12 +199,15 @@ class TestDeveloperIntegration(unittest.TestCase):
         architecture = validate_output("architecture", load_json(DEV_FIXTURES / "architecture.json"))
         files = validate_output("files", self.read_app(self.TODO_BEFORE))
         fix = self.read_app(TODO_AFTER, paths={"app.js"})
-        rev_llm = mock.Mock(return_value=json.dumps({"files": fix}))
+        unchanged = [f for f in files if f["path"] != "app.js"]
+        rev_llm = FileLLM(unchanged + fix)
         result = RevisionAgent(rev_llm).run(self.requirements, architecture, files, test_report, review_report)
 
-        prompt = rev_llm.call_args.args[0]
+        # The errors name no file, so every file is revised (one call each); app.js comes after index.html.
+        self.assertEqual(sorted(rev_llm.requested), sorted(f["path"] for f in files))
+        prompt = rev_llm.prompts[rev_llm.requested.index("app.js")]
         self.assertIn(json.dumps(test_report, indent=2, ensure_ascii=False), prompt)
-        self.assertIn(json.dumps(review_report, indent=2, ensure_ascii=False), prompt)
+        self.assertIn("(no review issues for this file)", prompt)
         self.assertEqual(validate_output("files", result["files"]), result["files"])
         self.assertEqual(result["changed_paths"], ["app.js"])
 
@@ -291,8 +297,9 @@ class TestReviewIntegration(unittest.TestCase):
     def setUp(self):
         self.requirements = validate_output("requirements", load_json(DEV_FIXTURES / "requirements.json"))
         self.architecture = validate_output("architecture", load_json(DEV_FIXTURES / "architecture.json"))
-        dev_llm = mock.Mock(return_value=json.dumps({"files": self.read_app(self.TODO_BEFORE)}))
-        self.files = DeveloperAgent(dev_llm).run(self.requirements, self.architecture)
+        # The buggy app goes to the Reviewer directly: the file-by-file Developer rejects it
+        # (delete-btn is missing), and the Reviewer must catch exactly these bugs.
+        self.files = validate_output("files", self.read_app(self.TODO_BEFORE))
 
     def review(self, files, raw):
         llm = mock.Mock(return_value=raw)
@@ -307,9 +314,11 @@ class TestReviewIntegration(unittest.TestCase):
         severities = {i["severity"] for i in report["issues"]}
         self.assertLessEqual(severities, {"low", "medium", "high", "critical"})
         self.assertLessEqual({i["file"] for i in report["issues"]}, {f["path"] for f in self.files})
-        prompt = llm.call_args.args[0]
+        # One prompt per file (per-file review); together they contain every file.
+        prompts = [call.args[0] for call in llm.call_args_list]
+        self.assertEqual(len(prompts), len(self.files))
         for f in self.files:
-            self.assertIn(f["content"], prompt)
+            self.assertEqual(sum(f["content"] in prompt for prompt in prompts), 1)
 
     def test_reviewer_to_revision_policy_and_revision(self):
         report, _ = self.review(self.files, json.dumps({"approved": True, "issues": []}))
@@ -325,9 +334,11 @@ class TestReviewIntegration(unittest.TestCase):
             self.assertIn(i["id"], decision["reason"])
 
         fixes = self.read_app(TODO_AFTER, paths={"index.html", "app.js"})
-        rev_llm = mock.Mock(return_value=json.dumps({"files": fixes}))
+        rev_llm = FileLLM(fixes)
         result = RevisionAgent(rev_llm).run(self.requirements, self.architecture, self.files, test_report, report)
-        self.assertIn(json.dumps(report, indent=2, ensure_ascii=False), rev_llm.call_args.args[0])
+        prompts = "\n".join(rev_llm.prompts)
+        for issue in report["issues"]:
+            self.assertIn(f'"id": "{issue["id"]}"', prompts)
 
         second, _ = self.review(result["files"], json.dumps({"approved": True, "issues": []}))
         self.assertEqual(second, {"approved": True, "issues": []})
@@ -595,8 +606,7 @@ class TestArchitectIntegration(unittest.TestCase):
     def test_architect_to_developer(self):
         generated = [{"path": p.name, "content": p.read_text(encoding="utf-8")}
                      for p in sorted(TODO_AFTER.iterdir()) if p.is_file()]
-        llm = mock.Mock(return_value=json.dumps({"files": generated}))
-        files = DeveloperAgent(llm).run(self.requirements, self.architecture)
+        files = DeveloperAgent(FileLLM(generated)).run(self.requirements, self.architecture)
 
         validate_output("files", files)
         self.assertEqual(sorted(f["path"] for f in files),
@@ -652,7 +662,9 @@ class TestEndToEnd(unittest.TestCase):
     # "Developer" or "QA" too.
     ROUTES = [
         ("You are the Software Architect", lambda: (DEV_FIXTURES / "architecture.json").read_text(encoding="utf-8")),
-        ("You are the Developer Agent", lambda: json.dumps({"files": _read_app_files(TODO_AFTER)})),
+        ("You are the Developer Agent", lambda prompt: file_answer(
+            requested_path(prompt),
+            next(f["content"] for f in _read_app_files(TODO_AFTER) if f["path"] == requested_path(prompt)))),
         ("You are the QA Engineer", lambda: (QA_FIXTURES / "test_cases.json").read_text(encoding="utf-8")),
         ("You are the Code Reviewer", lambda: json.dumps({"approved": True, "issues": []})),
         ("Project Manager", lambda: (DEV_FIXTURES / "requirements.json").read_text(encoding="utf-8")),
@@ -672,7 +684,7 @@ class TestEndToEnd(unittest.TestCase):
     def fake_llm(self, prompt):
         for phrase, response in self.ROUTES:
             if phrase in prompt:
-                return response()
+                return response(prompt) if response.__code__.co_argcount else response()
         self.fail(f"No ROUTES entry matches this prompt; add its role phrase:\n{prompt[:200]}")
 
     def test_e2e_mock_llm(self):

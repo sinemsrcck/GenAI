@@ -13,7 +13,6 @@ import json
 import re
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from agents.developer import DeveloperAgent, DeveloperAgentError
 from agents.revision import RevisionAgent
@@ -829,10 +828,12 @@ class TestDeveloperRevisionFlow(unittest.TestCase):
 
         self.before_files = copy.deepcopy(BUGGY_FILES)
 
-        self.rev_llm = mock.Mock(return_value=json.dumps({"files": [
-            {"path": "app.js", "content": FIXED_APP_JS},
+        # Revision answers file by file with raw code, like the Developer.
+        self.rev_llm = FileLLM([
             {"path": "index.html", "content": FIXED_INDEX_HTML},
-        ]}))
+            {"path": "style.css", "content": STYLE_CSS},
+            {"path": "app.js", "content": FIXED_APP_JS},
+        ])
         self.result = RevisionAgent(self.rev_llm).run(
             self.requirements, self.architecture, self.before_files, self.test_report, self.review_report
         )
@@ -878,9 +879,11 @@ class TestDeveloperRevisionFlow(unittest.TestCase):
         self.assertEqual(set(self.result), {"files", "changed_paths", "changes"})
 
     def test_revision_prompt_contains_current_files(self):
-        prompt = self.rev_llm.call_args.args[0]
-        for entry in self.before_files:
-            self.assertIn(json.dumps(entry["content"], ensure_ascii=False), prompt)
+        # Only the reported files are revised (index.html, app.js), each with its full current code.
+        self.assertEqual(self.rev_llm.requested, ["index.html", "app.js"])
+        for prompt, path in zip(self.rev_llm.prompts, self.rev_llm.requested):
+            content = next(e["content"] for e in self.before_files if e["path"] == path)
+            self.assertIn(f"=== {path} ===\n{content}\n=== end of {path} ===", prompt)
 
     def test_architecture_file_set_preserved(self):
         self.assertEqual([f["path"] for f in self.before_files], self.planned_paths)
@@ -922,12 +925,14 @@ class TestDeveloperRevisionFlow(unittest.TestCase):
 
         # Developer output is passed to RevisionAgent as-is, without any conversion.
         snapshot = copy.deepcopy(dev_files)
-        result = RevisionAgent(self.rev_llm).run(
+        rev_llm = FileLLM([{"path": "index.html", "content": FIXED_INDEX_HTML},
+                           {"path": "app.js", "content": FIXED_APP_JS}])
+        result = RevisionAgent(rev_llm).run(
             self.requirements, self.architecture, dev_files, self.test_report, self.review_report)
-        prompt = self.rev_llm.call_args.args[0]
+        self.assertEqual(rev_llm.requested, ["index.html", "app.js"])
         for entry in dev_files:
             self.assertEqual(set(entry), {"path", "content"})
-            self.assertIn(json.dumps(entry["content"], ensure_ascii=False), prompt)
+        self.assertIn(js, rev_llm.prompts[1])  # the Developer's app.js, as-is
         self.assertEqual(dev_files, snapshot)
         self.assertEqual(result["files"], self.result["files"])
         self.assertEqual(result["changed_paths"], ["index.html", "app.js"])

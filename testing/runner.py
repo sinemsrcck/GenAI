@@ -35,8 +35,10 @@ from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
-DEFAULT_ACTION_TIMEOUT_MS = 5000
-DEFAULT_TOTAL_TIMEOUT_SECONDS = 120.0
+from core import budgets
+
+DEFAULT_ACTION_TIMEOUT_MS = budgets.DEFAULT_TEST_STEP_TIMEOUT_MS
+DEFAULT_TOTAL_TIMEOUT_SECONDS = budgets.DEFAULT_TEST_SUITE_TIMEOUT_SECONDS
 ENTRY_FILE = "index.html"
 
 _WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
@@ -178,11 +180,13 @@ class TestRunner:
     def __init__(
         self,
         *,
-        action_timeout_ms: int = DEFAULT_ACTION_TIMEOUT_MS,
-        total_timeout_seconds: float = DEFAULT_TOTAL_TIMEOUT_SECONDS,
+        action_timeout_ms: Optional[int] = None,
+        total_timeout_seconds: Optional[float] = None,
         browser_type: str = "chromium",
     ):
-        self.action_timeout_ms = action_timeout_ms
+        # None = read from the environment (core/budgets.py): TEST_STEP_TIMEOUT_MS, and
+        # TEST_SUITE_TIMEOUT_SECONDS / TEST_SUITE_SECONDS_PER_CASE when run() knows the case count.
+        self.action_timeout_ms = budgets.test_step_timeout_ms() if action_timeout_ms is None else action_timeout_ms
         self.total_timeout_seconds = total_timeout_seconds
         self.browser_type = browser_type
 
@@ -206,11 +210,14 @@ class TestRunner:
         result_cases = []
         errors = []
         start = time.monotonic()
+        total_timeout = self.total_timeout_seconds
+        if total_timeout is None:
+            total_timeout = budgets.test_suite_timeout_seconds(len(cases))
         with sync_playwright() as p:
             browser = getattr(p, self.browser_type).launch(headless=True)
             try:
                 for case in cases:
-                    if time.monotonic() - start >= self.total_timeout_seconds:
+                    if time.monotonic() - start >= total_timeout:
                         status, message = "failed", "Skipped: total test suite time budget exceeded."
                     else:
                         status, message = self._run_case(browser, base_url, case)

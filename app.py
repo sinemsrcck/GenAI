@@ -7,6 +7,7 @@ from uuid import uuid4
 import streamlit as st
 
 from agents.documentation import create_documentation_hook
+from core.budgets import project_timeout_seconds
 from core.export import create_zip
 from core.orchestrator import run_project
 from core.schemas import GeneratedFile
@@ -158,7 +159,7 @@ if generate_button:
                         llm=llm,
                         on_event=on_agent_event,
                         documentation=documentation_hook,
-                        timeout_seconds=900,
+                        timeout_seconds=project_timeout_seconds(900),
                     )
 
                 finish_pipeline(result)

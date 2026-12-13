@@ -239,6 +239,9 @@ class ReviewIssue(_Strict):
     severity: Literal["low", "medium", "high", "critical"]
     category: str
     file: str
+    # Files to change to fix the issue: one for a single-file issue, several for a
+    # cross-file issue, empty for a general issue. Optional, so older reports stay valid.
+    paths: list[str] = []
     location: Optional[str] = None
     description: str
     suggestion: str

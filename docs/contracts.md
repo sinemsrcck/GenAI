@@ -118,6 +118,7 @@ These rules match `_validate_step` / `ALLOWED_OPS` in `agents/qa.py`. Types are 
 | issues[].severity | `low` `medium` `high` `critical` | yes | Zeynep | revision, Sinem |
 | issues[].category | str | yes | Zeynep | Sinem |
 | issues[].file | str | yes | Zeynep | Sinem |
+| issues[].paths | list[str] (default `[]`): files to change; 1 = single-file, 2+ = cross-file, empty = general | no | Zeynep | Sinem |
 | issues[].location | str \| null | no | Zeynep | Sinem |
 | issues[].description | str | yes | Zeynep | Sinem |
 | issues[].suggestion | str | yes | Zeynep | Sinem |

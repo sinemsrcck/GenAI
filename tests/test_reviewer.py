@@ -7,10 +7,12 @@ from agents.reviewer import (
     BLOCKING_SEVERITIES,
     ReviewerAgent,
     ReviewerAgentError,
+    build_index,
     build_prompt,
     build_report,
     load_prompt_template,
     parse_response,
+    review_order,
     static_checks,
 )
 from core.schemas import validate_output
@@ -63,18 +65,40 @@ class ReviewerTestBase(unittest.TestCase):
 
 
 class TestPrompt(ReviewerTestBase):
-    def test_prompt_has_inputs(self):
-        prompt = build_prompt(self.requirements, self.architecture, self.after)
-        self.assertNotIn("{{", prompt)
-        self.assertIn('"REQ-TODO-001"', prompt)
-        self.assertIn('"delete-btn"', prompt)
-        for f in self.after:
-            self.assertIn(f"=== FILE: {f['path']} ===", prompt)
-            self.assertIn(f["content"], prompt)
+    def test_prompt_has_inputs_and_only_one_file(self):
+        for target in self.after:
+            prompt = build_prompt(self.requirements, self.architecture, self.after, target["path"])
+            self.assertNotIn("{{", prompt)
+            self.assertIn('"REQ-TODO-001"', prompt)
+            self.assertIn('"delete-btn"', prompt)
+            self.assertIn(f"review ONE file: {target['path']}", prompt)
+            self.assertIn(f"=== FILE: {target['path']} ===", prompt)
+            self.assertIn(target["content"], prompt)
+            for other in self.after:
+                if other is not target:
+                    self.assertNotIn(f"=== FILE: {other['path']} ===", prompt)
+                    self.assertIn(f"- {other['path']} (", prompt)  # listed in the index
+
+    def test_index_names_what_other_files_depend_on(self):
+        files = [{"path": "index.html", "content": '<ul id="todo-list" data-testid="todo-list" class="a b"></ul>'
+                                                   '<script src="app.js"></script>'},
+                 {"path": "style.css", "content": "/* c */ .a, #todo-list li { color: red }\n@media (x) { .b {} }"},
+                 {"path": "app.js", "content": "function render() { document.getElementById('todo-list'); "
+                                               "el.id = 'made'; document.querySelector('.a'); }"}]
+        index = build_index(files)
+        self.assertIn("ids: todo-list", index)
+        self.assertIn("data-testids: todo-list", index)
+        self.assertIn("classes: a, b", index)
+        self.assertIn("links: app.js", index)
+        self.assertIn("selectors: .a, #todo-list li, .b", index)
+        self.assertIn("looks up: #todo-list, .a", index)
+        self.assertIn("sets ids: made", index)
+        self.assertIn("functions: render", index)
+        self.assertNotIn("- app.js", build_index(files, exclude="app.js"))
 
     def test_placeholders_in_file_content_are_not_replaced(self):
         files = [{"path": "index.html", "content": "<p>{{REQUIREMENTS}}</p>"}]
-        prompt = build_prompt(self.requirements, self.architecture, files)
+        prompt = build_prompt(self.requirements, self.architecture, files, "index.html")
         self.assertIn("<p>{{REQUIREMENTS}}</p>", prompt)
 
     def test_template_lists_the_four_severities(self):
@@ -84,19 +108,89 @@ class TestPrompt(ReviewerTestBase):
 
     def test_bad_inputs(self):
         with self.assertRaises(ReviewerAgentError):
-            build_prompt([], self.architecture, self.after)
+            build_prompt([], self.architecture, self.after, "app.js")
         with self.assertRaises(ReviewerAgentError):
-            build_prompt(self.requirements, None, self.after)
+            build_prompt(self.requirements, None, self.after, "app.js")
         with self.assertRaises(ReviewerAgentError) as ctx:
-            build_prompt(self.requirements, self.architecture, [{"path": "../x.js", "content": ""}])
+            build_prompt(self.requirements, self.architecture, [{"path": "../x.js", "content": ""}], "../x.js")
         self.assertIn("files schema", str(ctx.exception))
+        with self.assertRaises(ReviewerAgentError) as ctx:
+            build_prompt(self.requirements, self.architecture, self.after, "server.py")
+        self.assertIn("is not one of the files", str(ctx.exception))
+
+
+class TestPerFileReview(ReviewerTestBase):
+    def test_one_call_per_file_in_html_css_js_order(self):
+        report, llm = self.review({"approved": True, "issues": []})
+        self.assertEqual(report, {"approved": True, "issues": []})
+        reviewed = [call.args[0].split("review ONE file: ", 1)[1].split(".", 1)[0] for call in llm.call_args_list]
+        self.assertEqual(reviewed, ["index", "style", "app"])
+
+    def test_review_order(self):
+        paths = ["b.js", "z.txt", "a.js", "about.html", "style.css", "index.html", "theme.css"]
+        arch = {"files": [{"path": "index.html"}, {"path": "about.html"}, {"path": "theme.css"},
+                          {"path": "style.css"}, {"path": "a.js"}, {"path": "b.js"}]}
+        self.assertEqual(review_order(paths, arch),
+                         ["index.html", "about.html", "theme.css", "style.css", "a.js", "b.js", "z.txt"])
+        # Without an architecture: by type, then the given order.
+        self.assertEqual(review_order(paths), ["about.html", "index.html", "style.css", "theme.css",
+                                               "b.js", "a.js", "z.txt"])
+
+    def test_no_files(self):
+        with self.assertRaises(ReviewerAgentError) as ctx:
+            self.review({"issues": []}, [])
+        self.assertIn("no files", str(ctx.exception))
+
+    def test_error_names_the_file(self):
+        llm = mock.Mock(side_effect=['{"issues": []}', "not json"])
+        with self.assertRaises(ReviewerAgentError) as ctx:
+            ReviewerAgent(llm).run(self.requirements, self.architecture, self.after)
+        self.assertIn("Review of style.css", str(ctx.exception))
+        self.assertIn("not valid JSON", str(ctx.exception))
+
+    def test_same_issue_from_two_files_is_kept_once(self):
+        cross = issue(file="app.js", paths=["app.js", "index.html"], severity="high")
+        general = issue(file="index.html", paths=[], description="The app has no   heading.", location=None)
+        general_again = dict(general, file="app.js", description="The app has no heading.")
+        llm = mock.Mock(side_effect=[json.dumps({"issues": [cross, general]}),
+                                     json.dumps({"issues": []}),
+                                     json.dumps({"issues": [cross, general_again]})])
+        report = ReviewerAgent(llm).run(self.requirements, self.architecture, self.after)
+        self.assertEqual([(i["file"], i["paths"]) for i in report["issues"]],
+                         [("app.js", ["app.js", "index.html"]), ("index.html", [])])
+
+
+class TestPaths(ReviewerTestBase):
+    def test_missing_paths_defaults_to_the_file(self):
+        report, _ = self.review({"issues": [issue()]})
+        self.assertEqual(report["issues"][0]["paths"], ["app.js"])
+
+    def test_cross_file_paths_start_with_the_file(self):
+        report, _ = self.review({"issues": [issue(paths=["./index.html", "app.js", "index.html"])]})
+        self.assertEqual(report["issues"][0]["paths"], ["app.js", "index.html"])
+
+    def test_empty_paths_is_a_general_issue(self):
+        report, _ = self.review({"issues": [issue(paths=[])]})
+        self.assertEqual(report["issues"][0]["paths"], [])
+        self.assertEqual(report["issues"][0]["file"], "app.js")
+
+    def test_unknown_path_rejected(self):
+        self.assert_rejected({"issues": [issue(paths=["app.js", "server.py"])]},
+                             "issues[0].paths 'server.py' is not one of the reviewed files")
+
+    def test_paths_not_list_rejected(self):
+        self.assert_rejected({"issues": [issue(paths="app.js")]}, "issues[0].paths must be a list")
+
+    def test_report_without_paths_still_matches_schema(self):
+        old = load_fixture("review_report.json")
+        self.assertEqual(validate_output("review_report", old), old)
 
 
 class TestSchema(ReviewerTestBase):
     def test_fixture_response_matches_schema(self):
         report, llm = self.review((FIXTURES / "review_report.json").read_text(encoding="utf-8"), self.before)
         self.assertEqual(validate_output("review_report", report), report)
-        llm.assert_called_once()
+        self.assertEqual(llm.call_count, len(self.before))
         self.assertFalse(report["approved"])
         self.assertEqual([i["id"] for i in report["issues"]],
                          [f"RV-{n}" for n in range(1, len(report["issues"]) + 1)])
@@ -203,7 +297,7 @@ class TestInvalidResponse(ReviewerTestBase):
         llm = mock.Mock(side_effect=TimeoutError("timed out"))
         with self.assertRaises(ReviewerAgentError) as ctx:
             ReviewerAgent(llm).run(self.requirements, self.architecture, self.after)
-        self.assertIn("LLM call failed: timed out", str(ctx.exception))
+        self.assertIn("LLM call failed while reviewing index.html: timed out", str(ctx.exception))
 
 
 class TestStaticChecks(ReviewerTestBase):
@@ -257,6 +351,36 @@ class TestStaticChecks(ReviewerTestBase):
                  {"path": "app.js", "content": "document.createElement('li');"}]
         found = static_checks(files, {"test_ids": {"task_input": "todo-input"}})
         self.assertEqual([i["file"] for i in found], ["index.html"])
+
+    def test_static_issues_have_paths(self):
+        for found in static_checks(self.before, self.architecture):
+            self.assertEqual(found["paths"], [found["file"]])
+
+    def test_js_looks_up_an_id_the_html_does_not_have(self):
+        files = [{"path": "index.html", "content": '<ul id="todo-list"></ul><script src="js/app.js"></script>'},
+                 {"path": "js/app.js", "content": "function init() {\n  document.getElementById('task-list');\n"
+                                                  "  document.querySelector('#todo-list');\n"
+                                                  "  document.querySelector('#todo-list li');\n"
+                                                  "  const b = document.createElement('div'); b.id = 'made';\n"
+                                                  "  document.getElementById('made');\n}"}]
+        found = static_checks(files, {})
+        self.assertEqual([(i["severity"], i["file"], i["paths"], i["location"]) for i in found],
+                         [("high", "js/app.js", ["js/app.js", "index.html"], "#task-list")])
+
+    def test_page_links_a_missing_local_file(self):
+        files = [{"path": "index.html", "content": '<link rel="stylesheet" href="./style.css">'
+                                                   '<link rel="icon" href="favicon.ico">'
+                                                   '<a href="about.html">About</a><a href="#top">Top</a>'
+                                                   '<a href="mailto:a@b.c">Mail</a>'
+                                                   '<script src="app.js"></script>'},
+                 {"path": "pages/about.html", "content": '<a href="../index.html">Home</a>'
+                                                         '<script src="../missing.js"></script>'},
+                 {"path": "app.js", "content": ""}]
+        found = static_checks(files, {})
+        self.assertEqual([(i["file"], i["location"]) for i in found],
+                         [("index.html", "./style.css"), ("index.html", "about.html"),
+                          ("pages/about.html", "../missing.js")])
+        self.assertTrue(all(i["paths"] == [i["file"]] and i["severity"] == "high" for i in found))
 
     def test_dataset_test_id_counts(self):
         files = [{"path": "app.js", "content": "b.dataset.testid = 'delete-btn';"}]

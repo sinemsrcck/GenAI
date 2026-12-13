@@ -11,8 +11,9 @@ from agents.manager import ManagerAgent
 from agents.qa import QAAgent
 from agents.reviewer import ReviewerAgent
 from agents.revision import RevisionAgent
+from core import budgets
 from core import llm as shared_llm
-from core.revision_policy import DEFAULT_MAX_REVISIONS, DEFAULT_TIMEOUT_SECONDS, decide_revision
+from core.revision_policy import DEFAULT_MAX_REVISIONS, decide_revision
 from core.schemas import LLMCallable, SchemaValidationError, validate_output
 from testing.runner import TestRunner
 
@@ -68,9 +69,17 @@ def run_project(
     *,
     on_event: StatusCallback | None = None,
     documentation: DocumentationHook | None = None,
-    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    timeout_seconds: float | None = None,
 ) -> dict:
-    """Return a FinalResult. Time is checked between synchronous stages."""
+    """Return a FinalResult. Time is checked between synchronous stages.
+
+    timeout_seconds=None reads PROJECT_TIMEOUT_SECONDS from the environment (default 300 s).
+    """
+    if timeout_seconds is None:
+        timeout_seconds = budgets.project_timeout_seconds()
+    # Fail on a bad TEST_* value now, before any LLM call is spent.
+    budgets.test_suite_timeout_seconds()
+    budgets.test_step_timeout_ms()
     if (
         not isinstance(timeout_seconds, (int, float))
         or isinstance(timeout_seconds, bool)
