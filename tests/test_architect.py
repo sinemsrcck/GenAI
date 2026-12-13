@@ -293,6 +293,20 @@ class TestPrompt(ArchitectAgentTestBase):
         self.assertIn("10. If REQUIREMENTS.required_test_ids is given", self.prompt)
         self.assertIn("use those values exactly, unchanged", self.prompt)
 
+    def test_first_line_is_unchanged(self):
+        self.assertEqual(load_prompt_template().splitlines()[0],
+                         "You are the Software Architect in a multi-agent web-app builder.")
+
+    def test_contains_purpose_and_depends_on_rules(self):
+        for rule in ("every JavaScript file that creates elements or adds",
+                     "names, by file name, the page or pages that load it",
+                     "a shared data module that touches no page needs",
+                     "Every navigation link test id appears in the list of at least one criterion",
+                     "lists the test ids of the elements that must not be there",
+                     "QA checks them with assert_hidden or assert_count 0"):
+            with self.subTest(rule):
+                self.assertIn(rule, self.prompt)
+
     def test_no_placeholders_left(self):
         self.assertNotRegex(self.prompt, r"\{\{[A-Z_]+\}\}")
 
