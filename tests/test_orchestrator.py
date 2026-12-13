@@ -165,19 +165,37 @@ def test_llm_error_from_real_manager_is_safe(monkeypatch):
     runner.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    "message,status",
-    [("browser error: private browser detail", "failed"),
-     ("Skipped: total test suite time budget exceeded.", "stopped")],
-)
-def test_runner_reports_infrastructure_and_budget_without_revision(monkeypatch, message, status):
-    calls = mock_pipeline(monkeypatch)
-    calls.TestRunner.side_effect = None
-    calls.TestRunner.return_value = make_test_report(False, message)
+@pytest.mark.parametrize("message", ["browser error: navigation failed", "Assertion failed"])
+def test_reported_case_failure_reaches_revision(monkeypatch, message):
+    calls = mock_pipeline(monkeypatch, qa=(False, True), approved=(True, True))
+    failed = make_test_report(False, message)
+    calls.TestRunner.side_effect = [failed, make_test_report(True)]
 
     result = orchestrator.run_project(REQUEST)
 
-    assert result["status"] == status
+    assert result["status"] == "success"
+    assert result["revisions"] == 1
+    assert calls.RevisionAgent.call_args.args[3] == failed
+
+
+def test_runner_setup_exception_is_fatal(monkeypatch):
+    from testing.runner import TestRunnerError
+
+    calls = mock_pipeline(monkeypatch)
+    calls.TestRunner.side_effect = TestRunnerError("Browser unavailable")
+
+    assert orchestrator.run_project(REQUEST)["status"] == "failed"
+    calls.RevisionAgent.assert_not_called()
+    calls.ReviewerAgent.assert_not_called()
+
+
+def test_runner_suite_budget_stops_without_revision(monkeypatch):
+    calls = mock_pipeline(monkeypatch)
+    calls.TestRunner.side_effect = [
+        make_test_report(False, "Skipped: total test suite time budget exceeded.")
+    ]
+
+    assert orchestrator.run_project(REQUEST)["status"] == "stopped"
     calls.RevisionAgent.assert_not_called()
     calls.ReviewerAgent.assert_not_called()
 
@@ -384,3 +402,31 @@ def test_failure_after_revision_clears_stale_reports_but_keeps_intermediates(mon
         "architecture": ARCHITECTURE,
         "test_cases": {"cases": CASES},
     }
+
+
+@pytest.mark.parametrize("features", [{}, {"features": []}])
+def test_feature_planning_keeps_legacy_scope(features):
+    assert orchestrator._feature_scopes({**REQUIREMENTS, **features}) == []
+
+
+def test_feature_planning_preserves_feature_and_criteria_order():
+    first = {"id": "AC-1", "text": "First"}
+    second = {"id": "AC-2", "text": "Second"}
+    requirements = {"acceptance_criteria": [first, second], "features": [
+        {"id": "F-2", "title": "Second", "criteria": ["AC-2"]},
+        {"id": "F-1", "title": "First", "criteria": ["AC-1"]},
+    ]}
+    scopes = orchestrator._feature_scopes(requirements)
+    assert [s["id"] for s in scopes] == ["F-2", "F-1"]
+    assert [s["acceptance_criteria"] for s in scopes] == [[second], [first]]
+    requirements["features"] = [{"id": "F", "title": "Both", "criteria": ["AC-2", "AC-1"]}]
+    assert orchestrator._feature_scopes(requirements)[0]["acceptance_criteria"] == [second, first]
+
+
+@pytest.mark.parametrize("refs", [["AC-9"], ["AC-1", "AC-1"], ["AC-1"], []])
+def test_feature_planning_rejects_invalid_coverage(refs):
+    with pytest.raises(ValueError):
+        orchestrator._feature_scopes({
+            "acceptance_criteria": [*REQUIREMENTS["acceptance_criteria"], {"id": "AC-2", "text": "Other"}],
+            "features": [{"id": "F", "title": "Feature", "criteria": refs}],
+        })
