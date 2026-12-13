@@ -68,8 +68,8 @@ stages. The shared LLM client caps each socket timeout at the remaining budget
 and stops before starting an attempt or retry wait that would exhaust it.
 A socket timeout limits individual blocking operations, so a synchronous response,
 browser operation, or custom LLM callable can still finish after the deadline.
-Stage-specific limits still apply. Runner setup exceptions and runner
-reports labeled `browser error:` stop as infrastructure failures. A runner report
+Stage-specific limits still apply. Runner setup exceptions stop as infrastructure
+failures. Browser failures returned as failed cases remain eligible for revision. A runner report
 indicating its total suite budget was reached stops the project without a revision.
 Case assertions and action timeouts reported by the runner still feed the revision policy.
 
@@ -124,3 +124,25 @@ layer. Core success indicates the generated app passed the core checks.
 The files in [examples/orchestrator](../examples/orchestrator/) contain logs
 captured from deterministic mock runs of the implementation. They cover initial
 success, success after one revision, and stopping at the revision limit.
+
+## File generation and provider pacing
+
+Use `with core.llm.text_mode():` around a raw file generation call. The override
+is local to the current execution context and restores the previous mode on exit.
+A provider token cutoff raises `core.llm.LLMTruncatedResponseError` without a
+client retry. The file generation layer can use that signal for one file-level
+retry. HTTP 413 signals the request size limit. HTTP 429 keeps its bounded
+Retry-After/backoff handling.
+
+`LLM_MIN_INTERVAL_SECONDS=0` disables pacing. For example, `12` spaces request
+starts across sessions in the same process. Retries use the later of the
+pacing interval and provider/backoff delay, subject to the project deadline.
+This does not enforce daily quotas, token-per-minute quotas, or limits shared
+across processes.
+
+## Incremental development contract
+
+Feature planning validates ordered, nonoverlapping coverage of acceptance criteria.
+The shared Manager/Requirements schema currently has no `features` field and
+Developer starts generation with an empty file list. Incremental builds need
+both the shared schema and a Developer interface accepting previous files.

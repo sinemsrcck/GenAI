@@ -10,7 +10,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from threading import TIMEOUT_MAX
+from threading import Lock, TIMEOUT_MAX
 from typing import Callable, Iterator
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -30,6 +30,29 @@ class LLMConfigurationError(LLMError):
 
 class LLMRequestError(LLMError):
     """The request or response could not be used."""
+
+
+class LLMTruncatedResponseError(LLMRequestError):
+    """The model reached its output token limit."""
+
+
+class LLMIncompleteResponseError(LLMRequestError):
+    """The provider ended the response without a normal completion."""
+
+
+_text_mode: ContextVar[bool] = ContextVar("llm_text_mode", default=False)
+_request_lock = Lock()
+_last_request_start: float | None = None
+
+
+@contextmanager
+def text_mode() -> Iterator[None]:
+    """Disable JSON response formatting for calls in this context."""
+    token = _text_mode.set(True)
+    try:
+        yield
+    finally:
+        _text_mode.reset(token)
 
 
 @dataclass
@@ -73,6 +96,7 @@ class _Settings:
     api_key: str = field(repr=False)
     timeout: float
     max_retries: int
+    min_interval: float
 
 
 def _required(name: str) -> str:
@@ -123,7 +147,16 @@ def _load_settings() -> _Settings:
     if not 0 <= max_retries <= 5:
         raise LLMConfigurationError("LLM_MAX_RETRIES must be an integer from 0 to 5.")
 
-    return _Settings(url, model, api_key, timeout, max_retries)
+    try:
+        interval = float(os.getenv("LLM_MIN_INTERVAL_SECONDS", "").strip() or "0")
+    except ValueError:
+        interval = -1
+    if not 0 <= interval < TIMEOUT_MAX:
+        raise LLMConfigurationError(
+            "LLM_MIN_INTERVAL_SECONDS must be non-negative and within the platform timeout range."
+        )
+
+    return _Settings(url, model, api_key, timeout, max_retries, interval)
 
 
 class _NoRedirects(HTTPRedirectHandler):
@@ -153,7 +186,7 @@ def _network_failure(exc: OSError | URLError) -> tuple[str, bool]:
 
 
 def _json_mode() -> bool:
-    return os.getenv("LLM_JSON_MODE", "").strip().lower() in {"1", "true", "yes"}
+    return not _text_mode.get() and os.getenv("LLM_JSON_MODE", "").strip().lower() in {"1", "true", "yes"}
 
 
 def _unique_object(pairs: list[tuple[str, object]]) -> dict:
@@ -225,12 +258,40 @@ def _error_detail(exc: HTTPError) -> tuple[str, str]:
 
 def _response_text(body: bytes) -> str:
     try:
-        content = json.loads(body)["choices"][0]["message"]["content"]
-    except (ValueError, KeyError, IndexError, TypeError, RecursionError):
+        choice = json.loads(body)["choices"][0]
+        finish_reason = choice.get("finish_reason")
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError, RecursionError):
+        raise LLMRequestError("LLM returned an invalid Chat Completions response.") from None
+    reason = finish_reason.lower() if isinstance(finish_reason, str) else finish_reason
+    if reason in ("length", "max_tokens"):
+        raise LLMTruncatedResponseError("LLM output was cut off at the token limit.")
+    if reason not in (None, "stop"):
+        raise LLMIncompleteResponseError("LLM did not finish the response normally.")
+    try:
+        content = choice["message"]["content"]
+    except (KeyError, TypeError):
         raise LLMRequestError("LLM returned an invalid Chat Completions response.") from None
     if not isinstance(content, str) or not content.strip():
         raise LLMRequestError("LLM returned no usable text.")
     return content
+
+
+def _wait_for_request_slot(interval: float, not_before: float) -> float:
+    """Reserve a request start without holding the lock during sleeps or I/O."""
+    global _last_request_start
+    while True:
+        with _request_lock:
+            now = time.monotonic()
+            earliest = not_before
+            if _last_request_start is not None:
+                earliest = max(earliest, _last_request_start + interval)
+            delay = earliest - now
+            if delay <= 0:
+                remaining = _remaining_time()
+                _last_request_start = now
+                return remaining
+        _remaining_time(delay)
+        time.sleep(delay)
 
 
 def llm(prompt: str) -> str:
@@ -267,10 +328,13 @@ def llm(prompt: str) -> str:
         method="POST",
     )
     opener = build_opener(_NoRedirects())
+    not_before = 0.0
     for attempt in range(settings.max_retries + 1):
         retry_after = None
         try:
-            timeout = min(settings.timeout, _remaining_time())
+            remaining = (_wait_for_request_slot(settings.min_interval, not_before)
+                         if settings.min_interval else _remaining_time())
+            timeout = min(settings.timeout, remaining)
             with opener.open(request, timeout=timeout) as response:
                 text = _response_text(response.read())
             _remaining_time()
@@ -283,18 +347,18 @@ def llm(prompt: str) -> str:
                 401: "Authentication failed.",
                 403: "Access forbidden.",
                 404: "Endpoint or model unavailable.",
-                413: "Request too large.",
+                413: "Request exceeds the provider size limit. Reduce the input before retrying.",
                 422: "Request could not be processed.",
                 429: "Rate limit exceeded.",
             }.get(exc.code)
             if exc.code == 429:
                 retry_after = _retry_after_seconds(exc.headers)
-            if exc.code in (400, 413, 422, 429):
+            if exc.code in (400, 422, 429):
                 code, detail = _error_detail(exc)
                 if exc.code == 429 and retry_after is None:
                     retry_after = _wait_hint_seconds(detail)
                 # Groq JSON mode: the model produced invalid JSON this time; a new attempt usually works.
-                if code == "json_validate_failed":
+                if exc.code in (400, 422) and code == "json_validate_failed":
                     category = "Provider could not generate valid JSON."
                     retryable = True
             if category:
@@ -321,4 +385,7 @@ def llm(prompt: str) -> str:
         if budget is not None and budget.on_retry is not None:
             budget.on_retry(message, next_attempt, delay)
         _remaining_time(delay)
-        time.sleep(delay)
+        if settings.min_interval:
+            not_before = time.monotonic() + delay
+        else:
+            time.sleep(delay)

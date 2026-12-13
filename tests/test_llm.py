@@ -17,6 +17,7 @@ def settings(monkeypatch):
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "4.5")
     monkeypatch.setenv("LLM_MAX_RETRIES", "2")
     monkeypatch.delenv("LLM_JSON_MODE", raising=False)
+    monkeypatch.delenv("LLM_MIN_INTERVAL_SECONDS", raising=False)
 
 
 @pytest.fixture
@@ -275,3 +276,134 @@ def test_retry_log_uses_safe_reason_and_next_attempt(transport, caplog):
         "LLM retry: LLM endpoint returned HTTP 429. Rate limit exceeded. Attempt 2, waiting 2 seconds."
     ]
     sleep.assert_called_once_with(2)
+
+
+def test_text_mode_nested_exception_and_context_isolation(monkeypatch, transport):
+    from contextvars import copy_context
+
+    monkeypatch.setenv("LLM_JSON_MODE", "1")
+    opener, _, _ = transport
+    opener.open.return_value = text_response('[{"ok":true}]')
+    outside = copy_context()
+
+    with client.text_mode():
+        assert client.llm("raw") == '[{"ok":true}]'
+        with pytest.raises(ValueError):
+            with client.text_mode():
+                assert client.llm("nested") == '[{"ok":true}]'
+                raise ValueError()
+        assert client.llm("restored outer") == '[{"ok":true}]'
+        assert outside.run(client.llm, "independent context") == '{"ok": true}'
+    assert client.llm("restored JSON") == '{"ok": true}'
+
+    formats = [json.loads(call.args[0].data).get("response_format") for call in opener.open.call_args_list]
+    assert formats == [None, None, None, {"type": "json_object"}, {"type": "json_object"}]
+
+
+@pytest.mark.parametrize("reason,error", [
+    ("length", client.LLMTruncatedResponseError),
+    ("MAX_TOKENS", client.LLMTruncatedResponseError),
+    ("content_filter", client.LLMIncompleteResponseError),
+    ("tool_calls", client.LLMIncompleteResponseError),
+])
+def test_finish_reason_errors_never_retry_or_leak(transport, reason, error):
+    opener, _, sleep = transport
+    opener.open.return_value = response(json.dumps({"choices": [{
+        "finish_reason": reason, "message": {"content": "private partial output"},
+    }]}).encode())
+
+    with pytest.raises(error) as exc:
+        client.llm("prompt")
+    assert "private" not in str(exc.value)
+    opener.open.assert_called_once()
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("content", ["", "done"])
+def test_stop_checks_content(transport, content):
+    opener, _, _ = transport
+    opener.open.return_value = response(json.dumps({"choices": [{
+        "finish_reason": "stop", "message": {"content": content},
+    }]}).encode())
+    if content:
+        assert client.llm("prompt") == content
+    else:
+        with pytest.raises(client.LLMRequestError, match="no usable text"):
+            client.llm("prompt")
+
+
+def test_oversized_request_does_not_retry_even_with_json_error_code(transport):
+    opener, _, sleep = transport
+    opener.open.side_effect = http_error(
+        413, headers={"Retry-After": "1"},
+        body=b'{"error":{"code":"json_validate_failed","message":"private provider output"}}',
+    )
+    with pytest.raises(client.LLMRequestError, match="HTTP 413.*size limit") as exc:
+        client.llm("prompt")
+    assert "private" not in str(exc.value)
+    opener.open.assert_called_once()
+    sleep.assert_not_called()
+
+
+@pytest.mark.parametrize("value", ["-1", "nan", "inf", "1e100", "oops"])
+def test_invalid_request_interval_is_rejected(monkeypatch, transport, value):
+    monkeypatch.setenv("LLM_MIN_INTERVAL_SECONDS", value)
+    with pytest.raises(client.LLMConfigurationError, match="LLM_MIN_INTERVAL_SECONDS"):
+        client.llm("prompt")
+    transport[1].assert_not_called()
+
+
+@pytest.mark.parametrize("retry_after,expected_wait", [(2, 12), (15, 15)])
+def test_pacing_combines_retry_after_and_interval(monkeypatch, transport, retry_after, expected_wait):
+    opener, _, sleep = transport
+    monkeypatch.setenv("LLM_MIN_INTERVAL_SECONDS", "12")
+    monkeypatch.setattr(client, "_last_request_start", None)
+    now = [100.0]
+    monkeypatch.setattr(client.time, "monotonic", lambda: now[0])
+    sleep.side_effect = lambda seconds: now.__setitem__(0, now[0] + seconds)
+    opener.open.side_effect = [
+        http_error(429, headers={"Retry-After": str(retry_after)}),
+        text_response(),
+        text_response(),
+    ]
+    assert client.llm("first") == "model reply"
+    assert client.llm("second") == "model reply"
+    assert [call.args for call in sleep.call_args_list] == [(expected_wait,), (12,)]
+
+
+def test_pacing_refuses_wait_beyond_project_deadline(monkeypatch, transport):
+    opener, _, sleep = transport
+    monkeypatch.setenv("LLM_MIN_INTERVAL_SECONDS", "12")
+    monkeypatch.setattr(client, "_last_request_start", 100.0)
+    monkeypatch.setattr(client.time, "monotonic", lambda: 101.0)
+
+    with client.project_budget(105), pytest.raises(client.LLMRequestError, match="time budget"):
+        client.llm("prompt")
+    opener.open.assert_not_called()
+    sleep.assert_not_called()
+
+
+def test_file_generator_uses_text_mode_with_real_client(monkeypatch, transport):
+    from agents.file_generation import _call
+
+    monkeypatch.setenv("LLM_JSON_MODE", "1")
+    opener, _, _ = transport
+    opener.open.return_value = text_response("<h1>App</h1>")
+
+    assert _call(client.llm, "Generate index.html") == "<h1>App</h1>"
+    assert "response_format" not in json.loads(opener.open.call_args.args[0].data)
+
+
+def test_file_generator_preserves_truncation_cause_without_multiplying_retries(transport):
+    from agents.file_generation import FileGenerationError, generate_file
+
+    opener, _, sleep = transport
+    opener.open.return_value = response(
+        b'{"choices":[{"finish_reason":"length","message":{"content":"partial"}}]}'
+    )
+
+    with pytest.raises(FileGenerationError) as error:
+        generate_file(client.llm, "Generate index.html", "index.html")
+    assert isinstance(error.value.__cause__, client.LLMTruncatedResponseError)
+    opener.open.assert_called_once()
+    sleep.assert_not_called()
