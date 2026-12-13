@@ -47,7 +47,9 @@ result = run_project("Build a counter.", llm=fake_llm)
 assert result["status"] in {"success", "failed", "stopped"}
 ```
 
-Manager, Architect, Developer and QA run once. QA's case list is wrapped for schema
+The initial Manager, Architect, Developer and QA stages each run once. Manager,
+Architect and QA can make one validation retry; Developer calls the model per file.
+QA's case list is wrapped for schema
 validation, then the same cases run against each new file version. Review also runs
 against each version. The existing `decide_revision` policy receives both validated
 reports and the count of completed revisions. The count advances only after Revision
@@ -143,6 +145,43 @@ across processes.
 ## Incremental development contract
 
 Feature planning validates ordered, nonoverlapping coverage of acceptance criteria.
-The shared Manager/Requirements schema currently has no `features` field and
-Developer starts generation with an empty file list. Incremental builds need
-both the shared schema and a Developer interface accepting previous files.
+The shared Requirements schema validates `features` and exact criteria coverage.
+The orchestrator resolves those validated references in feature order. Manager
+currently rejects non-empty features, and Developer starts with an empty file list.
+Enable Manager feature output only after Developer can accept previous files and
+the ordered build, merge, and full regression are integrated.
+
+## Optional fallback provider
+
+Set all three fallback variables or leave all three blank. After the primary
+provider exhausts its retries on HTTP 429, HTTP 503, or a timeout, the same
+prompt can go to the fallback once. Permanent errors and token truncation retain
+their current handling. A failed fallback preserves the primary error. Subsequent
+calls start with the primary provider. Both endpoints use the same JSON/text
+context, per-attempt timeout, pacing and project deadline. The final 429 delay
+still applies before switching. Logs record only the fallback host, model and
+safe failure category.
+
+For a demo with a separately configured Gemini primary, an optional backup is:
+
+```dotenv
+LLM_FALLBACK_API_URL=https://api.groq.com/openai/v1/chat/completions
+LLM_FALLBACK_MODEL=openai/gpt-oss-120b
+LLM_FALLBACK_API_KEY=
+```
+
+Supply the missing key through environment secrets. Keep fallback disabled for
+controlled comparisons so each run measures one model.
+
+## Measuring a live demo
+
+Use a To-Do List, a library management system and a university management system
+in ascending complexity. Record total and per-stage time, model attempts,
+provider usage tokens when available, fallback usage, criterion coverage and actual
+browser results. Track retained files and full regression once feature builds are
+available. Ten planned files can yield more than twenty requests from generation
+and review alone, before validation, revision, or fallback. A 12-second interval
+adds at least 240 seconds between the first and twenty-first starts in an otherwise
+instantaneous run. Compare measured latency to the project budget before tuning
+it. Browser budgets are separate: the suite limit can scale by case count, and
+the per-step timeout remains independent. No default was changed here.

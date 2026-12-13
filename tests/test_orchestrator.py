@@ -412,21 +412,40 @@ def test_feature_planning_keeps_legacy_scope(features):
 def test_feature_planning_preserves_feature_and_criteria_order():
     first = {"id": "AC-1", "text": "First"}
     second = {"id": "AC-2", "text": "Second"}
-    requirements = {"acceptance_criteria": [first, second], "features": [
+    requirements = {**REQUIREMENTS, "acceptance_criteria": [first, second], "features": [
         {"id": "F-2", "title": "Second", "criteria": ["AC-2"]},
         {"id": "F-1", "title": "First", "criteria": ["AC-1"]},
     ]}
-    scopes = orchestrator._feature_scopes(requirements)
+    scopes = orchestrator._feature_scopes(validate_output("requirements", requirements))
     assert [s["id"] for s in scopes] == ["F-2", "F-1"]
     assert [s["acceptance_criteria"] for s in scopes] == [[second], [first]]
-    requirements["features"] = [{"id": "F", "title": "Both", "criteria": ["AC-2", "AC-1"]}]
-    assert orchestrator._feature_scopes(requirements)[0]["acceptance_criteria"] == [second, first]
+    requirements["features"] = [{"id": "F-1", "title": "Both", "criteria": ["AC-2", "AC-1"]}]
+    assert orchestrator._feature_scopes(validate_output("requirements", requirements))[0]["acceptance_criteria"] == [second, first]
 
 
 @pytest.mark.parametrize("refs", [["AC-9"], ["AC-1", "AC-1"], ["AC-1"], []])
 def test_feature_planning_rejects_invalid_coverage(refs):
-    with pytest.raises(ValueError):
-        orchestrator._feature_scopes({
+    with pytest.raises(orchestrator.SchemaValidationError):
+        validate_output("requirements", {
+            **REQUIREMENTS,
             "acceptance_criteria": [*REQUIREMENTS["acceptance_criteria"], {"id": "AC-2", "text": "Other"}],
-            "features": [{"id": "F", "title": "Feature", "criteria": refs}],
+            "features": [{"id": "F-1", "title": "Feature", "criteria": refs}],
         })
+
+
+@pytest.mark.parametrize("features", [[], [{"id": "F-1", "title": "Counter", "criteria": ["AC-1"]}]])
+def test_shared_feature_contract_at_pipeline_boundary(monkeypatch, features):
+    calls = mock_pipeline(monkeypatch)
+    calls.ManagerAgent.return_value = {**REQUIREMENTS, "features": features}
+    events = []
+
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    assert result["reports"]["requirements"]["features"] == features
+    if features:
+        assert result["status"] == "failed"
+        assert any(e.get("category") == "incremental_developer_unavailable" for e in events)
+        calls.DeveloperAgent.assert_not_called()
+    else:
+        assert result["status"] == "success"
+        calls.DeveloperAgent.assert_called_once()

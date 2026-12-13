@@ -14,6 +14,8 @@ def settings(monkeypatch):
     monkeypatch.setenv("LLM_API_URL", "https://example.invalid/v1/chat/completions")
     monkeypatch.setenv("LLM_MODEL", "example-model")
     monkeypatch.setenv("LLM_API_KEY", "fake-key")
+    for suffix in ("API_URL", "MODEL", "API_KEY"):
+        monkeypatch.delenv(f"LLM_FALLBACK_{suffix}", raising=False)
     monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "4.5")
     monkeypatch.setenv("LLM_MAX_RETRIES", "2")
     monkeypatch.delenv("LLM_JSON_MODE", raising=False)
@@ -407,3 +409,118 @@ def test_file_generator_preserves_truncation_cause_without_multiplying_retries(t
     assert isinstance(error.value.__cause__, client.LLMTruncatedResponseError)
     opener.open.assert_called_once()
     sleep.assert_not_called()
+
+
+@pytest.fixture
+def fallback_config(monkeypatch):
+    monkeypatch.setenv("LLM_FALLBACK_API_URL", "https://backup.invalid/v1/chat/completions")
+    monkeypatch.setenv("LLM_FALLBACK_MODEL", "backup-model")
+    monkeypatch.setenv("LLM_FALLBACK_API_KEY", "backup-key")
+
+
+@pytest.mark.parametrize("initial_error", [False, True])
+def test_primary_success_does_not_use_fallback(transport, fallback_config, initial_error):
+    opener, _, _ = transport
+    opener.open.side_effect = ([http_error(503)] if initial_error else []) + [text_response()]
+    assert client.llm("prompt") == "model reply"
+    assert opener.open.call_count == 1 + initial_error
+    assert all(call.args[0].host == "example.invalid" for call in opener.open.call_args_list)
+
+
+@pytest.mark.parametrize("status", [503, 429, None])
+def test_fallback_after_primary_retry_exhaustion(transport, fallback_config, status, caplog):
+    opener, _, sleep = transport
+    def failure():
+        return TimeoutError("private timeout") if status is None else http_error(status, {"Retry-After": "2"})
+    opener.open.side_effect = [failure(), failure(), failure(), text_response(), text_response()]
+    with caplog.at_level("INFO", logger="core.llm"):
+        assert client.llm("private prompt") == "model reply"
+        assert client.llm("next") == "model reply"
+    requests = [call.args[0] for call in opener.open.call_args_list]
+    assert [request.host for request in requests] == ["example.invalid"] * 3 + ["backup.invalid", "example.invalid"]
+    assert requests[3].get_header("Authorization") == "Bearer backup-key"
+    assert all(requests[i].get_header("Authorization") == "Bearer fake-key" for i in (0, 1, 2, 4))
+    assert json.loads(requests[3].data)["model"] == "backup-model"
+    assert "backup.invalid model=backup-model" in caplog.text
+    assert not any(word in caplog.text for word in ("private", "backup-key", "fake-key"))
+    assert [call.args[0] for call in sleep.call_args_list] == ([2, 2, 2] if status == 429 else [0.5, 1.0])
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 413])
+def test_permanent_primary_failure_skips_fallback(transport, fallback_config, status):
+    opener, _, _ = transport
+    opener.open.side_effect = http_error(status)
+    with pytest.raises(client.LLMRequestError, match=f"HTTP {status}"):
+        client.llm("prompt")
+    opener.open.assert_called_once()
+
+
+@pytest.mark.parametrize("failure", [413, None])
+def test_fallback_failure_preserves_primary_error(transport, fallback_config, monkeypatch, caplog, failure):
+    opener, _, _ = transport
+    monkeypatch.setenv("LLM_MAX_RETRIES", "0")
+    opener.open.side_effect = [http_error(503), http_error(413) if failure else TimeoutError("secret")]
+    with pytest.raises(client.LLMRequestError, match=r"HTTP 503\. Attempts: 1\."):
+        client.llm("prompt")
+    assert opener.open.call_count == 2
+    assert ("HTTP 413" if failure else "timed out") in caplog.text
+    assert "secret" not in caplog.text
+
+
+@pytest.mark.parametrize("mode,raw", [("0", False), ("1", False), ("1", True)])
+def test_fallback_preserves_json_context(monkeypatch, transport, fallback_config, mode, raw):
+    from contextlib import nullcontext
+
+    opener, _, _ = transport
+    monkeypatch.setenv("LLM_MAX_RETRIES", "0")
+    monkeypatch.setenv("LLM_JSON_MODE", mode)
+    opener.open.side_effect = [http_error(503), text_response('[{"ok":true}]')]
+    with client.text_mode() if raw else nullcontext():
+        assert client.llm("prompt") == ('{"ok": true}' if mode == "1" and not raw else '[{"ok":true}]')
+    for call in opener.open.call_args_list:
+        assert ("response_format" in json.loads(call.args[0].data)) == (mode == "1" and not raw)
+
+
+def test_truncated_primary_never_falls_back(transport, fallback_config):
+    opener, _, _ = transport
+    opener.open.return_value = response(b'{"choices":[{"finish_reason":"length"}]}')
+    with pytest.raises(client.LLMTruncatedResponseError):
+        client.llm("prompt")
+    opener.open.assert_called_once()
+
+
+@pytest.mark.parametrize("deadline,called", [(105, False), (120, True)])
+def test_fallback_shares_pacing_retry_after_and_budget(monkeypatch, transport, fallback_config, deadline, called):
+    opener, _, sleep = transport
+    monkeypatch.setenv("LLM_TIMEOUT_SECONDS", "30")
+    monkeypatch.setenv("LLM_MAX_RETRIES", "0")
+    monkeypatch.setenv("LLM_MIN_INTERVAL_SECONDS", "12")
+    monkeypatch.setattr(client, "_last_request_start", None)
+    now = [100.0]
+    monkeypatch.setattr(client.time, "monotonic", lambda: now[0])
+    sleep.side_effect = lambda seconds: now.__setitem__(0, now[0] + seconds)
+    opener.open.side_effect = [http_error(429, {"Retry-After": "8"}), text_response()]
+    with client.project_budget(deadline) as budget:
+        if called:
+            assert client.llm("prompt") == "model reply"
+            sleep.assert_called_once_with(12)
+            assert opener.open.call_args.kwargs["timeout"] == 8
+        else:
+            with pytest.raises(client.LLMRequestError, match="HTTP 429"):
+                client.llm("prompt")
+            assert budget.blocked
+            sleep.assert_not_called()
+    assert opener.open.call_count == (2 if called else 1)
+
+
+@pytest.mark.parametrize("setting,value,field", [
+    ("MODEL", "", "LLM_FALLBACK_MODEL"),
+    ("API_URL", "http://backup.invalid/v1/chat/completions", "LLM_FALLBACK_API_URL"),
+    ("API_KEY", "key with whitespace", "LLM_FALLBACK_API_KEY"),
+])
+def test_invalid_fallback_settings_do_not_make_a_request(monkeypatch, transport, fallback_config, setting, value, field):
+    monkeypatch.setenv(f"LLM_FALLBACK_{setting}", value)
+    with pytest.raises(client.LLMConfigurationError, match=field) as error:
+        client.llm("prompt")
+    assert not value or value not in str(error.value)
+    transport[1].assert_not_called()
