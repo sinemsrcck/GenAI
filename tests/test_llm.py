@@ -404,10 +404,13 @@ def test_file_generator_preserves_truncation_cause_without_multiplying_retries(t
         b'{"choices":[{"finish_reason":"length","message":{"content":"partial"}}]}'
     )
 
+    file_llm = Mock(wraps=client.llm)
     with pytest.raises(FileGenerationError) as error:
-        generate_file(client.llm, "Generate index.html", "index.html")
+        generate_file(file_llm, "Generate index.html", "index.html")
     assert isinstance(error.value.__cause__, client.LLMTruncatedResponseError)
-    opener.open.assert_called_once()
+    # The file layer may retry once; each of its calls must issue exactly one request.
+    assert 1 <= file_llm.call_count <= 2
+    assert opener.open.call_count == file_llm.call_count
     sleep.assert_not_called()
 
 

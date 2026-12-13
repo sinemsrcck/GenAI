@@ -437,6 +437,11 @@ def test_feature_planning_rejects_invalid_coverage(refs):
 def test_shared_feature_contract_at_pipeline_boundary(monkeypatch, features):
     calls = mock_pipeline(monkeypatch)
     calls.ManagerAgent.return_value = {**REQUIREMENTS, "features": features}
+
+    def legacy_developer(requirements, architecture):
+        return calls.DeveloperAgent(requirements, architecture)
+
+    monkeypatch.setattr(orchestrator, "DeveloperAgent", Mock(return_value=Mock(run=legacy_developer)))
     events = []
 
     result = orchestrator.run_project(REQUEST, on_event=events.append)
@@ -449,3 +454,236 @@ def test_shared_feature_contract_at_pipeline_boundary(monkeypatch, features):
     else:
         assert result["status"] == "success"
         calls.DeveloperAgent.assert_called_once()
+
+
+@pytest.fixture
+def feature_pipeline(monkeypatch):
+    calls = mock_pipeline(monkeypatch)
+    requirements = {
+        **REQUIREMENTS,
+        "acceptance_criteria": [*REQUIREMENTS["acceptance_criteria"], {"id": "AC-2", "text": "View details."}],
+        "features": [
+            {"id": "F-2", "title": "Counter", "criteria": ["AC-1"]},
+            {"id": "F-1", "title": "Details", "criteria": ["AC-2"]},
+        ],
+    }
+    architecture = {
+        **ARCHITECTURE,
+        "files": [*ARCHITECTURE["files"], {"path": "details.html", "purpose": "Details", "depends_on": ["index.html"]}],
+        "pages": [
+            {"path": "index.html", "title": "Counter", "test_ids": ["count"]},
+            {"path": "details.html", "title": "Details", "test_ids": ["details"]},
+        ],
+        "test_ids": {"count": "count", "details": "details"},
+        "design": {"criteria_coverage": {"AC-1": ["count"], "AC-2": ["details"]}},
+    }
+    calls.ManagerAgent.return_value = requirements
+    calls.ArchitectAgent.return_value = architecture
+    details = {"path": "details.html", "content": "<output>Details</output>"}
+    calls.DeveloperAgent.side_effect = [app(0), [*app(2), details]]
+
+    def developer(requirements, architecture, *, files=None, feature=None):
+        return calls.DeveloperAgent(requirements, architecture, files=files, feature=feature)
+
+    monkeypatch.setattr(orchestrator, "DeveloperAgent", Mock(return_value=Mock(run=developer)))
+    calls.QAAgent.side_effect = [
+        CASES,
+        [{
+            **CASES[0], "criterion_id": "AC-2",
+            "steps": [
+                {"op": "goto", "path": "details.html"},
+                {"op": "assert_text", "test_id": "details", "equals": "Details"},
+            ],
+        }],
+    ]
+
+    def runner(_files, cases):
+        return {
+            "passed": True,
+            "cases": [{
+                "id": case["id"], "criterion_id": case["criterion_id"],
+                "description": case["description"], "status": "passed", "message": "",
+            } for case in cases],
+            "errors": [],
+        }
+
+    calls.TestRunner.side_effect = runner
+    return calls, requirements, architecture, details
+
+
+def test_feature_order_cumulative_qa_and_final_delivery(feature_pipeline):
+    calls, requirements, architecture, details = feature_pipeline
+    events = []
+    result = orchestrator.run_project(REQUEST, on_event=events.append, documentation=calls.documentation)
+
+    assert result["status"] == "success", result["logs"]
+    assert result["files"] == [*app(2), details]
+    calls.ManagerAgent.assert_called_once()
+    calls.ArchitectAgent.assert_called_once_with(requirements)
+    for index, call in enumerate(calls.DeveloperAgent.call_args_list):
+        assert call.args == (requirements, architecture)
+        assert call.kwargs == {"files": app(0) if index else None, "feature": ["F-2", "F-1"][index]}
+    first_qa, second_qa = [call.args for call in calls.QAAgent.call_args_list]
+    assert [c["id"] for c in first_qa[0]["acceptance_criteria"]] == ["AC-1"]
+    assert [c["id"] for c in second_qa[0]["acceptance_criteria"]] == ["AC-2"]
+    assert first_qa[1]["pages"] == architecture["pages"][:1]
+    assert first_qa[1]["test_ids"] == {"count": "count"}
+    assert [c["id"] for c in calls.TestRunner.call_args_list[0].args[1]] == ["F-2:TC-1"]
+    assert [c["id"] for c in calls.TestRunner.call_args_list[1].args[1]] == ["F-2:TC-1", "F-1:TC-1"]
+    assert result["reports"]["test_report"]["passed"]
+    calls.ReviewerAgent.assert_called_once_with(requirements, architecture, result["files"])
+    calls.documentation.assert_called_once_with(requirements, architecture, result["files"])
+    assert [e["feature"] for e in events if e["event"] == "feature"] == ["F-2", "F-1"]
+
+
+def test_feature_revision_hands_updated_files_to_next_feature(feature_pipeline):
+    calls, _, _, _ = feature_pipeline
+    passing = calls.TestRunner.side_effect
+    failure = make_test_report(False, "browser error: navigation")
+    failure["errors"][0]["paths"] = ["index.html"]
+
+    def run_tests(files, cases):
+        if files == app(0):
+            return failure
+        return passing(files, cases)
+
+    calls.TestRunner.side_effect = run_tests
+    result = orchestrator.run_project(REQUEST)
+    assert result["status"] == "success"
+    assert result["revisions"] == 1
+    assert calls.DeveloperAgent.call_args.kwargs["files"] == app(1)
+    assert calls.RevisionAgent.call_args.args[3] == failure
+    assert calls.RevisionAgent.call_args.args[4]["issues"] == []
+    calls.ReviewerAgent.assert_called_once()
+
+
+@pytest.mark.parametrize("bad_output", [
+    [],
+    app(2),
+    [*app(2), *app(2)],
+    [*app(2), {"path": "../escape.html", "content": "bad"}],
+])
+def test_invalid_final_files_do_not_replace_previous_state(feature_pipeline, bad_output):
+    calls, _, _, _ = feature_pipeline
+    calls.DeveloperAgent.side_effect = [app(0), bad_output]
+    result = orchestrator.run_project(REQUEST)
+    assert result["status"] == "failed"
+    assert result["files"] == app(0)
+    calls.ReviewerAgent.assert_not_called()
+
+
+def test_failed_developer_cannot_mutate_prior_files(feature_pipeline):
+    from agents.developer import DeveloperAgentError
+
+    calls, _, _, _ = feature_pipeline
+
+    def develop(_requirements, _architecture, *, files, feature):
+        if files is None:
+            return app(0)
+        files[0]["content"] = "unvalidated change"
+        raise DeveloperAgentError("Generation failed.")
+
+    calls.DeveloperAgent.side_effect = develop
+    result = orchestrator.run_project(REQUEST)
+    assert result["status"] == "failed"
+    assert result["files"] == app(0)
+
+
+def test_global_revision_limit_applies_to_final_regression(feature_pipeline):
+    calls, _, _, details = feature_pipeline
+    passing = calls.TestRunner.side_effect
+    failed = make_test_report(False, "Earlier feature regressed.")
+    verified = iter([False, False, True, False])
+    calls.TestRunner.side_effect = lambda files, cases: passing(files, cases) if next(verified) else failed
+    calls.RevisionAgent.side_effect = [{"files": app(1)}, {"files": app(2)}]
+    calls.DeveloperAgent.side_effect = [app(0), [*app(3), details]]
+    result = orchestrator.run_project(REQUEST)
+
+    assert result["status"] == "stopped"
+    assert result["revisions"] == 2
+    assert calls.RevisionAgent.call_count == 2
+    assert len(calls.TestRunner.call_args.args[1]) == 2
+    assert result["reports"]["test_report"]["passed"] is False
+
+
+def test_one_deadline_stops_next_feature(feature_pipeline, monkeypatch):
+    calls, _, _, _ = feature_pipeline
+    now = [100]
+    passing = calls.TestRunner.side_effect
+    monkeypatch.setattr(orchestrator.time, "monotonic", lambda: now[0])
+
+    def run_tests(files, cases):
+        now[0] = 103
+        return passing(files, cases)
+
+    calls.TestRunner.side_effect = run_tests
+    result = orchestrator.run_project(REQUEST, timeout_seconds=2)
+
+    assert result["status"] == "stopped"
+    calls.DeveloperAgent.assert_called_once()
+    calls.ReviewerAgent.assert_not_called()
+
+
+def test_final_review_revision_rechecks_every_feature(feature_pipeline):
+    calls, _, _, details = feature_pipeline
+    calls.ReviewerAgent.side_effect = [
+        {"approved": False, "issues": []},
+        {"approved": True, "issues": []},
+    ]
+    calls.RevisionAgent.side_effect = [{"files": [*app(4), details]}]
+
+    result = orchestrator.run_project(REQUEST)
+
+    assert result["status"] == "success"
+    assert result["files"] == [*app(4), details]
+    assert result["revisions"] == 1
+    assert calls.ReviewerAgent.call_count == 2
+    assert calls.TestRunner.call_count == 3
+    assert calls.TestRunner.call_args.args == (result["files"], result["reports"]["test_cases"]["cases"])
+    assert len(result["reports"]["test_report"]["cases"]) == 2
+
+
+def test_single_feature_uses_incremental_interface(monkeypatch):
+    calls = mock_pipeline(monkeypatch)
+    calls.ManagerAgent.return_value = {
+        **REQUIREMENTS, "features": [{"id": "F-1", "title": "Counter", "criteria": ["AC-1"]}],
+    }
+
+    result = orchestrator.run_project(REQUEST)
+
+    assert result["status"] == "success"
+    calls.DeveloperAgent.assert_called_once_with(calls.ManagerAgent.return_value, ARCHITECTURE,
+                                                 files=None, feature="F-1")
+    calls.ReviewerAgent.assert_called_once()
+
+
+def test_multifeature_mock_developer_with_real_qa_and_browser(feature_pipeline, monkeypatch):
+    from agents.qa import QAAgent
+    from testing.runner import TestRunner
+
+    calls, _, _, _ = feature_pipeline
+    valid_index = {"path": "index.html", "content": '<output data-testid="count">0</output>'}
+    valid_details = {"path": "details.html", "content": '<output data-testid="details">Details</output>'}
+    calls.DeveloperAgent.side_effect = [[valid_index], [valid_index, valid_details]]
+    qa_responses = [
+        {"cases": CASES},
+        {"cases": [{
+            **CASES[0], "criterion_id": "AC-2",
+            "steps": [
+                {"op": "goto", "path": "details.html"},
+                {"op": "assert_text", "test_id": "details", "equals": "Details"},
+            ],
+        }]},
+    ]
+    llm = Mock(side_effect=[json.dumps(response) for response in qa_responses])
+    monkeypatch.setattr(orchestrator, "QAAgent", QAAgent)
+    monkeypatch.setattr(orchestrator, "TestRunner", TestRunner)
+
+    result = orchestrator.run_project(REQUEST, llm=llm)
+
+    assert result["status"] == "success", result["logs"]
+    assert result["files"] == [valid_index, valid_details]
+    assert result["revisions"] == 0
+    assert llm.call_count == 2
+    assert [case["criterion_id"] for case in result["reports"]["test_report"]["cases"]] == ["AC-1", "AC-2"]
+    assert result["reports"]["test_report"]["passed"]

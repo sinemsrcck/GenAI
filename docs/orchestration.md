@@ -146,10 +146,27 @@ across processes.
 
 Feature planning validates ordered, nonoverlapping coverage of acceptance criteria.
 The shared Requirements schema validates `features` and exact criteria coverage.
-The orchestrator resolves those validated references in feature order. Manager
-currently rejects non-empty features, and Developer starts with an empty file list.
-Enable Manager feature output only after Developer can accept previous files and
-the ordered build, merge, and full regression are integrated.
+With a nonempty list, Manager and Architect still run one logical stage each.
+The same full requirements and architecture go to each Developer call:
+`run(requirements, architecture, files=previous_files, feature=feature_id)`.
+The first call receives `files=None`; subsequent calls receive a copy of the
+latest validated files, including revisions. The returned list replaces that
+state only after validation. Earlier paths must remain, duplicate and unplanned
+paths are rejected, and the last round must contain every planned file. An
+intermediate build may omit future pages but needs the runner entry point.
+
+QA generates cases once per new feature using the pages and selectors available
+at that point. Each run reuses earlier cases, so it checks the cumulative set
+and distinguishes regressions. Case IDs are namespaced by feature ID. Reviewer
+runs only in the final round and is repeated after final fixes. All rounds share
+one revision counter and one deadline. Documentation runs only after the final
+review and cumulative regression pass.
+
+With no features or an empty list the legacy two-argument Developer flow is used.
+The incremental contract is covered with mocks. The current Developer does not
+accept the new keywords and is rejected before generation if features are present.
+Manager feature output must remain disabled until the real Developer integration
+passes. The orchestration does not activate it.
 
 ## Optional fallback provider
 
