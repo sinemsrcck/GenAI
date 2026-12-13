@@ -9,7 +9,7 @@ import re
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from threading import Lock, TIMEOUT_MAX
 from typing import Callable, Iterator
 from urllib.error import HTTPError, URLError
@@ -106,13 +106,14 @@ def _required(name: str) -> str:
     return value
 
 
-def _load_settings() -> _Settings:
-    url = _required("LLM_API_URL")
+def _load_endpoint(prefix: str) -> tuple[str, str, str]:
+    url_name = f"{prefix}_API_URL"
+    url = _required(url_name)
     try:
         parsed = urlsplit(url)
         port = parsed.port
     except ValueError:
-        raise LLMConfigurationError("LLM_API_URL must be a valid HTTPS endpoint.") from None
+        raise LLMConfigurationError(f"{url_name} must be a valid HTTPS endpoint.") from None
     if (
         parsed.scheme != "https"
         or not parsed.hostname
@@ -125,13 +126,19 @@ def _load_settings() -> _Settings:
         or any(char.isspace() or ord(char) < 32 or ord(char) >= 127 for char in url)
     ):
         raise LLMConfigurationError(
-            "LLM_API_URL must be a full HTTPS endpoint without credentials, query, or fragment."
+            f"{url_name} must be a full HTTPS endpoint without credentials, query, or fragment."
         )
 
-    model = _required("LLM_MODEL")
-    api_key = _required("LLM_API_KEY")
+    model = _required(f"{prefix}_MODEL")
+    api_key = _required(f"{prefix}_API_KEY")
     if any(ord(char) < 33 or ord(char) > 126 for char in api_key):
-        raise LLMConfigurationError("LLM_API_KEY must contain printable ASCII without whitespace.")
+        raise LLMConfigurationError(f"{prefix}_API_KEY must contain printable ASCII without whitespace.")
+
+    return url, model, api_key
+
+
+def _load_settings() -> _Settings:
+    url, model, api_key = _load_endpoint("LLM")
 
     try:
         timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
@@ -294,23 +301,52 @@ def _wait_for_request_slot(interval: float, not_before: float) -> float:
         time.sleep(delay)
 
 
-def llm(prompt: str) -> str:
-    """Send one prompt and return the model's raw text.
+class _FallbackEligible(LLMRequestError):
+    def __init__(self, message: str, wait: float | None):
+        super().__init__(message)
+        self.wait = wait or 0.0
 
-    Configuration is read on each call. Timeout applies to socket operations,
-    and LLM_MAX_RETRIES counts additional attempts after the first request.
-    """
+
+def llm(prompt: str) -> str:
+    """Send a prompt using the primary provider and an optional one-shot fallback."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise LLMRequestError("LLM prompt must be a non-empty string.")
 
-    settings = _load_settings()
+    primary = _load_settings()
+    fallback = None
+    if any(os.getenv(f"LLM_FALLBACK_{suffix}", "").strip() for suffix in ("API_URL", "MODEL", "API_KEY")):
+        url, model, api_key = _load_endpoint("LLM_FALLBACK")
+        fallback = replace(primary, url=url, model=model, api_key=api_key, max_retries=0)
+
+    json_mode = _json_mode()
+    try:
+        return _request(primary, prompt, json_mode, allow_fallback=fallback is not None)
+    except _FallbackEligible as original:
+        # Honor the final rate-limit delay before switching. The shared pacing
+        # gate combines this delay with the configured minimum request interval.
+        try:
+            _remaining_time(original.wait)
+            host = urlsplit(fallback.url).hostname
+            model_label = fallback.model if re.fullmatch(r"[A-Za-z0-9_.:/-]{1,128}", fallback.model) else "[redacted]"
+            for secret in (primary.api_key, fallback.api_key):
+                host = host.replace(secret, "[redacted]")
+                model_label = model_label.replace(secret, "[redacted]")
+            _logger.info("LLM fallback: host=%s model=%s.", host, model_label)
+            return _request(fallback, prompt, json_mode, initial_wait=original.wait)
+        except LLMRequestError as failure:
+            # Client request errors contain only fixed messages and numeric status.
+            _logger.warning("LLM fallback failed: %s", failure)
+        raise original from None
+
+
+def _request(settings: _Settings, prompt: str, json_mode: bool, *,
+             allow_fallback: bool = False, initial_wait: float = 0) -> str:
     payload = {
         "model": settings.model,
         "messages": [{"role": "user", "content": prompt}],
     }
     # Opt-in: ask the provider for a guaranteed-valid JSON object (OpenAI-compatible
     # JSON mode). Every agent expects a JSON object, so this avoids broken escapes in code.
-    json_mode = _json_mode()
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
     body = json.dumps(payload).encode("utf-8")
@@ -329,8 +365,15 @@ def llm(prompt: str) -> str:
     )
     opener = build_opener(_NoRedirects())
     not_before = 0.0
+    if initial_wait:
+        _remaining_time(initial_wait)
+        if settings.min_interval:
+            not_before = time.monotonic() + initial_wait
+        else:
+            time.sleep(initial_wait)
     for attempt in range(settings.max_retries + 1):
         retry_after = None
+        eligible = False
         try:
             remaining = (_wait_for_request_slot(settings.min_interval, not_before)
                          if settings.min_interval else _remaining_time())
@@ -342,6 +385,7 @@ def llm(prompt: str) -> str:
         except HTTPError as exc:
             message = f"LLM endpoint returned HTTP {exc.code}."
             retryable = exc.code in _RETRYABLE_HTTP
+            eligible = exc.code in (429, 503)
             category = {
                 400: "Invalid request.",
                 401: "Authentication failed.",
@@ -368,6 +412,7 @@ def llm(prompt: str) -> str:
             message, retryable = "LLM connection ended before the response was complete.", True
         except OSError as exc:
             message, retryable = _network_failure(exc)
+            eligible = isinstance(exc.reason if isinstance(exc, URLError) else exc, TimeoutError)
         except (http.client.HTTPException, ValueError):
             message, retryable = "LLM request failed. Check the endpoint configuration.", False
 
@@ -375,7 +420,10 @@ def llm(prompt: str) -> str:
         if not retryable:
             raise LLMRequestError(message)
         if attempt == settings.max_retries:
-            raise LLMRequestError(f"{message} Attempts: {attempt + 1}.")
+            exhausted = f"{message} Attempts: {attempt + 1}."
+            if allow_fallback and eligible:
+                raise _FallbackEligible(exhausted, retry_after)
+            raise LLMRequestError(exhausted)
         # Rate limits (429) usually say how long to wait; honour it up to a minute.
         delay = retry_after if retry_after is not None else min(0.5 * 2**attempt, 4.0)
         _remaining_time(delay)
