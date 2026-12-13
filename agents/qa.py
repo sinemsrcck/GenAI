@@ -26,6 +26,7 @@ DEFAULT_PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "qa.t
 ENTRY_PAGE = "index.html"
 
 LLMCallable = Callable[[str], str]
+MAX_RETRY_DETAIL_CHARS = 1500
 
 _PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
 
@@ -168,8 +169,10 @@ def build_prompt(requirements: dict, architecture: dict, template: Optional[str]
     return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
 
 
-def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages: dict, current_page: str):
-    """Validate one step. Returns (step, new_current_page) - unchanged unless op is "goto"."""
+def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages: dict,
+                    current_page: Optional[str]):
+    """Validate one step. Returns (step, new_current_page): the "goto" target, None
+    after a "click" (page uncertain), unchanged for every other op."""
     prefix = f"case {case_id!r} step[{index}]"
     if not isinstance(step, dict):
         raise QAAgentError(f"{prefix} must be an object.")
@@ -186,8 +189,14 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages
         _check_utf8(test_id, f"{prefix}.test_id")
         if test_id not in valid_test_ids:
             raise QAAgentError(f"{prefix} uses an unknown test id: {test_id!r}")
+
+        # assert_hidden, and assert_count checking for 0, confirm an element is absent -
+        # exactly how a page-restricted id is shown to not leak onto another page (for
+        # example, "admin controls are absent from the member page"). That never needs
+        # a "goto" to the id's own page first, unlike every other use of the id.
+        checks_absence = op == "assert_hidden" or (op == "assert_count" and step.get("equals") == 0)
         pages_for_id = test_id_pages.get(test_id)
-        if pages_for_id and current_page not in pages_for_id:
+        if pages_for_id and current_page is not None and current_page not in pages_for_id and not checks_absence:
             raise QAAgentError(
                 f"{prefix} uses test id {test_id!r}, which architecture.pages only lists on "
                 f"{sorted(pages_for_id)!r}, but the case is on {current_page!r}. Add a 'goto' "
@@ -211,6 +220,12 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages
         except ValueError as exc:
             raise QAAgentError(f"{prefix} (goto).{exc}") from exc
         current_page = step["path"]
+    elif op == "click":
+        # A click may follow a real <a href> link to another page, which this module
+        # cannot know from the step alone - so the page becomes uncertain, and the
+        # page-restriction check above is skipped (current_page is None) until the
+        # next "goto" sets a page we are actually sure of again.
+        current_page = None
     return step, current_page
 
 
@@ -287,11 +302,34 @@ class QAAgent:
         self.llm = llm
         self.prompt_template = prompt_template
 
-    def run(self, requirements: dict, architecture: dict) -> list:
-        """Generate test cases. Returns validated cases; does not run them in a browser."""
-        prompt = build_prompt(requirements, architecture, self.prompt_template)
+    def _ask(self, prompt: str) -> str:
         try:
-            raw = self.llm(prompt)
+            return self.llm(prompt)
         except Exception as exc:
             raise QAAgentError(f"LLM call failed: {exc}") from exc
-        return parse_response(raw, requirements, architecture)
+
+    def run(self, requirements: dict, architecture: dict) -> list:
+        """Generate test cases. Returns validated cases; does not run them in a browser.
+
+        An answer that fails validation is retried once, with the error appended to
+        the prompt (same policy as Manager and Architect). A failed LLM call is not
+        retried.
+        """
+        prompt = build_prompt(requirements, architecture, self.prompt_template)
+        raw = self._ask(prompt)
+        try:
+            return parse_response(raw, requirements, architecture)
+        except QAAgentError as exc:
+            first = exc
+        reason = str(first)[:MAX_RETRY_DETAIL_CHARS]
+        raw = self._ask(
+            f"{prompt}\n\nYOUR PREVIOUS ANSWER WAS REJECTED:\n{reason}\n"
+            "Return a new, complete JSON object that fixes this problem."
+        )
+        try:
+            return parse_response(raw, requirements, architecture)
+        except QAAgentError as second:
+            raise QAAgentError(
+                f"Test cases are still invalid after one retry. "
+                f"First attempt: {first} Second attempt: {second}"
+            ) from None

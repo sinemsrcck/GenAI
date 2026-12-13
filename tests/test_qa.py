@@ -311,6 +311,36 @@ class TestLLMFailure(QAAgentTestBase):
         self.assertIsInstance(ctx.exception.__cause__, TimeoutError)
 
 
+class TestRetry(QAAgentTestBase):
+    """Zehra's case 3: one retry on an invalid answer, same policy as Manager/Architect."""
+
+    def test_invalid_then_valid_succeeds_on_retry(self):
+        llm = mock.Mock(side_effect=["not json", response(self.valid_cases)])
+        cases = QAAgent(llm).run(self.requirements, self.architecture)
+        self.assertEqual(cases, self.valid_cases)
+        self.assertEqual(llm.call_count, 2)
+        first_prompt, second_prompt = (c.args[0] for c in llm.call_args_list)
+        self.assertTrue(second_prompt.startswith(first_prompt))
+        self.assertIn("YOUR PREVIOUS ANSWER WAS REJECTED", second_prompt[len(first_prompt):])
+        self.assertIn("not valid JSON", second_prompt[len(first_prompt):])
+
+    def test_two_invalid_answers_raise_after_second_attempt(self):
+        llm = mock.Mock(side_effect=["not json", "still not json"])
+        with self.assertRaises(QAAgentError) as ctx:
+            QAAgent(llm).run(self.requirements, self.architecture)
+        self.assertEqual(llm.call_count, 2)
+        message = str(ctx.exception)
+        self.assertIn("still invalid after one retry", message)
+        self.assertEqual(message.count("not valid JSON"), 2)
+
+    def test_llm_call_failure_on_retry_is_not_retried_again(self):
+        llm = mock.Mock(side_effect=["not json", TimeoutError("timed out")])
+        with self.assertRaises(QAAgentError) as ctx:
+            QAAgent(llm).run(self.requirements, self.architecture)
+        self.assertEqual(llm.call_count, 2)
+        self.assertIn("LLM call failed: timed out", str(ctx.exception))
+
+
 class TestParseResponseDirect(QAAgentTestBase):
     def test_parse_response_valid(self):
         self.assertEqual(
@@ -328,10 +358,14 @@ class TestErrorWrapping(QAAgentTestBase):
         self.assertIsInstance(ctx.exception.__cause__, TypeError)
 
     def test_deeply_nested_response(self):
+        # The mock LLM returns the same bad response on the retry too, so both
+        # attempts fail the same way; the final error names both (like Manager's and
+        # Architect's "still invalid after one retry") and uses "from None", so the
+        # immediate __cause__ is gone - __context__ still chains back to the real cause.
         with self.assertRaises(QAAgentError) as ctx:
             self.run_agent("[" * 100000 + "]" * 100000)
-        self.assertIn("nested too deeply", str(ctx.exception))
-        self.assertIsInstance(ctx.exception.__cause__, RecursionError)
+        self.assertEqual(str(ctx.exception).count("nested too deeply"), 2)
+        self.assertIsInstance(ctx.exception.__context__.__cause__, RecursionError)
 
     def test_missing_template_file(self):
         with self.assertRaises(QAAgentError) as ctx:
@@ -431,6 +465,34 @@ class TestMultiPageGoto(unittest.TestCase):
             {"op": "click", "test_id": "site-logo"},
         ])
         self.assertEqual(len(cases[0]["steps"]), 3)
+
+    def test_click_may_navigate_so_the_next_step_is_not_page_checked(self):
+        # Zehra's case 1: a click can follow a real <a href> link to another page,
+        # which this module cannot know from the step alone - so after any click the
+        # page is uncertain, and a test_id restricted to a different page is accepted
+        # without an explicit "goto".
+        cases = self.parse([
+            {"op": "click", "test_id": "search-input"},
+            {"op": "click", "test_id": "add-book-btn"},
+        ])
+        self.assertEqual(len(cases[0]["steps"]), 2)
+
+    def test_assert_hidden_for_other_page_id_never_needs_goto(self):
+        # Zehra's case 2: confirming an admin-only element is absent from the member
+        # page is exactly what assert_hidden / assert_count 0 are for.
+        cases = self.parse([{"op": "assert_hidden", "test_id": "add-book-btn"}])
+        self.assertEqual(cases[0]["steps"], [{"op": "assert_hidden", "test_id": "add-book-btn"}])
+
+    def test_assert_count_zero_for_other_page_id_never_needs_goto(self):
+        cases = self.parse([{"op": "assert_count", "test_id": "add-book-btn", "equals": 0}])
+        self.assertEqual(len(cases[0]["steps"]), 1)
+
+    def test_assert_count_nonzero_for_other_page_id_still_needs_goto(self):
+        # The absence exemption is specifically for "equals": 0 - asserting a positive
+        # count of an id restricted to a page you are not on is still a real mismatch.
+        with self.assertRaises(QAAgentError) as ctx:
+            self.parse([{"op": "assert_count", "test_id": "add-book-btn", "equals": 2}])
+        self.assertIn("add-book-btn", str(ctx.exception))
 
     def test_no_pages_field_keeps_old_behavior(self):
         architecture = dict(self.architecture, pages=[])
