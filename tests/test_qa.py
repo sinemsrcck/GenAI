@@ -264,7 +264,7 @@ class TestStepValidation(QAAgentTestBase):
         self.assert_rejected(self.replace_steps([{"op": "press", "test_id": "todo-input"}]),
                               "missing the 'key' field")
 
-    EXTRA_FIELD_FOR_OP = {"fill": ("value", "x"), "press": ("key", "Enter"),
+    EXTRA_FIELD_FOR_OP = {"fill": ("value", "x"), "select": ("value", "x"), "press": ("key", "Enter"),
                           "assert_checked": ("checked", True), "assert_count": ("equals", 1),
                           "assert_text": ("equals", "x")}
 

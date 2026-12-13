@@ -27,6 +27,7 @@ _PLACEHOLDER = re.compile(r"\{\{([A-Z_]+)\}\}")
 _OPS_WITHOUT_TEST_ID = {"reload"}
 _EXTRA_FIELDS = {
     "fill": {"value": str},
+    "select": {"value": str},
     "press": {"key": str},
     "assert_checked": {"checked": bool},
     "assert_count": {"equals": int},
@@ -36,7 +37,7 @@ ALLOWED_OPS = frozenset(
     _OPS_WITHOUT_TEST_ID
     | {"click", "check", "uncheck"}
     | set(_EXTRA_FIELDS)
-    | {"assert_visible", "assert_hidden"}
+    | {"assert_visible", "assert_hidden", "assert_enabled", "assert_disabled"}
 )
 
 

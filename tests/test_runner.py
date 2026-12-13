@@ -167,6 +167,12 @@ OPS_PAGE_HTML = """<!DOCTYPE html>
   <li data-testid="item">b</li>
   <li data-testid="item">c</li>
 </ul>
+<select data-testid="category">
+  <option value="fiction">Fiction</option>
+  <option value="nonfiction">Non-fiction</option>
+</select>
+<button data-testid="borrow-btn" disabled>Borrow</button>
+<button data-testid="enabled-btn">Return</button>
 </body></html>
 """
 
@@ -240,6 +246,40 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
         report = self.run_case([{"op": "assert_count", "test_id": "item", "equals": 1}])
         self.assertFalse(report["passed"])
         self.assertIn("expected 1 matching element(s), got 3", report["cases"][0]["message"])
+
+    def test_select_chooses_dropdown_option(self):
+        # <select>.text_content() returns every <option>'s text, not just the selected
+        # one, so this only confirms select_option() itself ran without error (unlike
+        # "fill", see the regression test below).
+        report = self.run_case([{"op": "select", "test_id": "category", "value": "nonfiction"}])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_fill_on_a_select_element_is_a_real_browser_error(self):
+        # Regression: a QA case that uses "fill" on a <select> (instead of "select")
+        # used to produce a "browser error:" message, which core/orchestrator.py
+        # treats as a fatal project failure instead of an ordinary failed case.
+        # prompts/qa.txt now tells the model to use "select" for dropdowns instead.
+        report = self.run_case([{"op": "fill", "test_id": "category", "value": "nonfiction"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("browser error:", report["cases"][0]["message"])
+        self.assertEqual(report["errors"][0]["case_id"], "TC-OPS")
+
+    def test_assert_disabled_and_assert_enabled(self):
+        report = self.run_case([
+            {"op": "assert_disabled", "test_id": "borrow-btn"},
+            {"op": "assert_enabled", "test_id": "enabled-btn"},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_assert_disabled_fails_on_an_enabled_element(self):
+        report = self.run_case([{"op": "assert_disabled", "test_id": "enabled-btn"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("expected the element to be disabled", report["cases"][0]["message"])
+
+    def test_assert_enabled_fails_on_a_disabled_element(self):
+        report = self.run_case([{"op": "assert_enabled", "test_id": "borrow-btn"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("expected the element to be enabled", report["cases"][0]["message"])
 
 
 if __name__ == "__main__":

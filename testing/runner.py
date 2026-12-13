@@ -153,6 +153,8 @@ def _run_step(page, step: dict, timeout_ms: int) -> None:
         locator.click(timeout=timeout_ms)
     elif op == "fill":
         locator.fill(step["value"], timeout=timeout_ms)
+    elif op == "select":
+        locator.select_option(step["value"], timeout=timeout_ms)
     elif op == "check":
         locator.check(timeout=timeout_ms)
     elif op == "uncheck":
@@ -163,6 +165,14 @@ def _run_step(page, step: dict, timeout_ms: int) -> None:
         locator.wait_for(state="visible", timeout=timeout_ms)
     elif op == "assert_hidden":
         locator.wait_for(state="hidden", timeout=timeout_ms)
+    elif op == "assert_enabled":
+        actual = locator.is_enabled(timeout=timeout_ms)
+        if not actual:
+            raise AssertionError("expected the element to be enabled, it was disabled")
+    elif op == "assert_disabled":
+        actual = locator.is_enabled(timeout=timeout_ms)
+        if actual:
+            raise AssertionError("expected the element to be disabled, it was enabled")
     elif op == "assert_checked":
         actual = locator.is_checked(timeout=timeout_ms)
         if actual != step["checked"]:
