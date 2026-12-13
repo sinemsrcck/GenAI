@@ -298,6 +298,41 @@ class TestOrderAndContext(unittest.TestCase):
         self.assertNotIn("secret", css)
         self.assertEqual(build_context("index.html", []), "(none yet)")
 
+    BASE_CSS = """/* .old { --gone: 1px } */ @import "x";
+        :root { --main: #123456; --radius: 8px; color-scheme: dark; }
+        @media (prefers-color-scheme: light) { :root { --main: #654321; } }
+        body { font-family: Verdana, sans-serif; color: var(--main); }
+        @keyframes pop { from { opacity: 0; } }
+        .card { border-radius: var(--radius); padding: 13px; } .row { border-radius: var(--radius) }
+        .pill { border-radius: 99px; box-shadow: 0 1px 2px #0003; }"""
+
+    def test_later_stylesheet_sees_the_design_of_the_first(self):
+        text = build_context("admin.css", [f("base.css", self.BASE_CSS)])
+        for part in ("=== base.css (names and design) ===\nclasses: card, pill, row",
+                     ":root { --main: #123456; --radius: 8px; color-scheme: dark; }",
+                     "@media (prefers-color-scheme: light) { :root { --main: #654321; } }",
+                     "body { font-family: Verdana, sans-serif; color: var(--main); }",
+                     "most used border-radius: var(--radius) | 99px", "most used box-shadow: 0 1px 2px #0003",
+                     "Continue this design", "loads your file without base.css"):
+            self.assertIn(part, text)
+        for part in ("--gone", "opacity", "padding: 13px", "@import"):  # no component rules, no comments
+            self.assertNotIn(part, text)
+
+    def test_design_is_only_sent_to_stylesheets(self):
+        for path in ("index.html", "app.js"):
+            self.assertEqual(build_context(path, [f("base.css", self.BASE_CSS)]),
+                             "=== base.css (names only) ===\nclasses: card, pill, row")
+        self.assertEqual(build_context("a.css", [f("b.css", ".x { margin: 0 }")]), "=== b.css (names only) ===\nclasses: x")
+        full = build_context("admin.css", [f("base.css", self.BASE_CSS)], depends_on=["base.css"])
+        self.assertIn(f"=== base.css ===\n{self.BASE_CSS}\n", full)
+
+    def test_design_of_a_large_stylesheet_stays_small(self):
+        css = self.BASE_CSS + "".join(f".c{i} {{ margin: {i}px; padding: {i}px; }}\n" for i in range(900)) \
+            + "".join(f"h1:nth-child({i}) {{ margin: {i}px }}\n" for i in range(900)) + "} } broken {"
+        design = fg._design_summary("base.css", css)
+        self.assertLess(len(design), 5000)
+        self.assertIn("--main: #123456", design)
+
     def test_context_limit_keeps_the_most_important_files(self):
         files = [f("index.html", '<p id="one">' + "a" * 500), f("page.html", '<script src="page.js"></script>' + "b" * 500),
                  f("util.js", "function util() {}" + "c" * 500), f("store.js", "function store() {}" + "d" * 500)]

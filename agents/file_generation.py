@@ -20,6 +20,7 @@ that is the job of core/llm.py. Nothing in this module writes to disk.
 import json
 import logging
 import re
+from collections import Counter
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -497,12 +498,55 @@ def _summary(path: str, content: str) -> str:
     return "\n".join(lines) or "(no shared names found)"
 
 
+_MAX_DESIGN_CHARS = 4000
+_CSS_SHAPE = re.compile(r"(?:^|;)\s*(font-family|border-radius|box-shadow)\s*:\s*([^;]+)")
+
+
+def _css_rules(css: str):
+    """Yield (enclosing at-rules, selector, declarations) for every plain rule."""
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    stack, text = [], ""
+    for part in re.split(r"([{}])", css):
+        if part == "{":
+            stack.append(" ".join(text.rsplit(";", 1)[-1].split()))
+        elif part == "}" and stack:
+            selector = stack.pop()
+            if not selector.startswith("@"):
+                yield tuple(stack), selector, " ".join(text.split())
+        text = "" if part in ("{", "}") else part
+
+
+def _design_summary(path: str, css: str) -> str:
+    """What another stylesheet needs to continue the design of ``css``, without its component rules."""
+    blocks, shapes, used = [], Counter(), 0
+    for context, selector, body in _css_rules(css):
+        if any("keyframes" in c for c in context):
+            continue
+        is_base = not re.search(r"[.#]", selector)  # elements, :root, :focus-visible, ...
+        rule = "".join(f"{c} {{ " for c in context) + f"{selector} {{ {body} }}" + " }" * len(context)
+        if (is_base or re.search(r"(?:^|;)\s*--[\w-]+\s*:", body)) and used + len(rule) <= _MAX_DESIGN_CHARS:
+            blocks.append(rule)
+            used += len(rule)
+        else:
+            shapes.update((name, value.strip()) for name, value in _CSS_SHAPE.findall(body))
+    for name in ("font-family", "border-radius", "box-shadow"):
+        values = [value for (prop, value), _ in shapes.most_common() if prop == name][:3]
+        if values:
+            blocks.append(f"most used {name}: {' | '.join(values)}")
+    if not blocks:
+        return ""
+    return (f"Continue this design: use these custom properties and values and add no new palette or fonts. If a page "
+            f"loads your file without {path}, define the properties you need again with the same values.\n"
+            + "\n".join(blocks))
+
+
 def build_context(path: str, files: list, depends_on: Iterable[str] = (),
                   max_chars: int = MAX_CONTEXT_CHARS) -> str:
     """Describe the other ``files`` for the prompt that writes ``path``.
 
     Files that matter most for ``path`` are included in full while they fit in ``max_chars``;
-    the rest is reduced to a list of names. ``files`` may contain ``path`` itself; it is skipped.
+    the rest is reduced to a list of names; for a stylesheet, other stylesheets also show their
+    design (custom properties, base rules, common shapes). ``files`` may contain ``path`` itself; it is skipped.
     """
     kind, depends_on = file_kind(path), set(depends_on)
     others = [f for f in files if f["path"] != path]
@@ -530,5 +574,8 @@ def build_context(path: str, files: list, depends_on: Iterable[str] = (),
         if f["path"] in full:
             blocks.append(f"=== {f['path']} ===\n{f['content']}\n=== end of {f['path']} ===")
         else:
-            blocks.append(f"=== {f['path']} (names only) ===\n{_summary(f['path'], f['content'])}")
+            summary = _summary(f["path"], f["content"])
+            design = _design_summary(f["path"], f["content"]) if kind == file_kind(f["path"]) == "css" else ""
+            blocks.append(f"=== {f['path']} ({'names and design' if design else 'names only'}) ===\n{summary}"
+                          + (f"\n{design}" if design else ""))
     return "\n\n".join(blocks) or "(none yet)"

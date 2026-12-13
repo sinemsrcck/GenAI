@@ -12,6 +12,7 @@ Data integrity:
 Interface:
 - Do not use alert(), confirm() or prompt(); show messages and confirmations in the page.
 - When the user switches a role, tab or view, show exactly the parts that belong to it and hide the others.
+- Leave colors and other styling to the CSS: switch classes or attributes, and write no color values into scripts or sample data unless a color is part of the user's own data.
 - For a dialog: move the focus into it when it opens, keep Tab inside it, close it with Escape, and return the focus to the control that opened it.
 
 Safety: insert user-provided text with textContent, createTextNode or value, never with innerHTML, outerHTML, insertAdjacentHTML or document.write. Do not use eval or new Function.

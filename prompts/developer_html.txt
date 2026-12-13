@@ -5,7 +5,7 @@ Structure:
 - Give a unique id to every element that JavaScript has to read, fill, show or hide, including containers for generated items, empty states, and error and status messages (role="status" or aria-live="polite").
 - Put consecutive sections of a page inside one layout container, so that CSS can space them evenly. Use short, clear class names and no inline styles.
 - A dialog needs role="dialog", aria-modal="true", a label and a close button, and is hidden at the start.
-- Draw icons with small inline SVGs marked aria-hidden="true".
+- Draw icons with small inline SVGs marked aria-hidden="true" that use currentColor; the colors are decided in the CSS.
 - With several pages, use the same header and navigation on each and link the pages to each other.
 
 Test ids (ARCHITECTURE.test_ids maps element names to data-testid values):
