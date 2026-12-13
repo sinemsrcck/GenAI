@@ -47,7 +47,23 @@ Ceren: final_result
 | acceptance_criteria[].text | str | yes | Ceren | İrem |
 | required_test_ids | list[str], default `[]` | no | Ceren (Manager) | Zehra (Architect) |
 
+| features | list[Feature], default `[]` | no | Ceren (Manager) | Ceren (orchestrator), Sinem |
+| features[].id | str matching `^F-\d+$` | yes | Ceren | Ceren, Sinem |
+| features[].title | non-empty str | yes | Ceren | Ceren, Sinem |
+| features[].criteria | list[str] (≥1): acceptance criterion ids | yes | Ceren | Ceren, Sinem |
+
 Each `required_test_ids` value must match `^[a-z0-9-]+$` and be unique. The Architect must use every value unchanged as a `test_ids` value; otherwise `parse_response` raises `ArchitectAgentError` naming the missing values.
+
+### Features
+
+The order of `features` is the development order. An empty or missing list means the app is built in one step. When the list is not empty:
+
+- feature ids are unique;
+- acceptance criterion ids are unique;
+- every id in `features[].criteria` exists in `acceptance_criteria`;
+- every acceptance criterion belongs to exactly one feature (none missing, none repeated).
+
+The orchestrator cannot build feature by feature yet: it currently stops a project whose `features` list is not empty (see `docs/orchestration.md`).
 
 ## architecture: `Architecture`
 
@@ -56,21 +72,31 @@ Each `required_test_ids` value must match `^[a-z0-9-]+$` and be unique. The Arch
 | stack.languages | list[str] | yes | Zehra | Sinem |
 | stack.frameworks | list[str] | yes | Zehra | Sinem |
 | stack.storage | str \| null | no | Zehra | Sinem |
-| files | list[PlannedFile] (≥1): `path`, `purpose` | yes | Zehra | Sinem |
+| files | list[PlannedFile] (≥1): `path`, `purpose`, `depends_on` | yes | Zehra | Sinem |
+| files[].depends_on | list[str], default `[]`: other planned files this file uses | no | Zehra | Sinem |
 | design | dict (free-form) | yes | Zehra | Sinem, Zeynep |
 | test_ids | dict[str, str]: element name → `data-testid` | yes | Zehra | Sinem, İrem |
+| pages | list[Page], default `[]` | no | Zehra | Sinem, İrem |
+| pages[].path | str: a planned `.html` file | yes | Zehra | Sinem, İrem |
+| pages[].title | str | yes | Zehra | Sinem |
+| pages[].test_ids | list[str], default `[]`: `data-testid` values on this page | no | Zehra | Sinem, İrem |
 
 Each `test_ids` value must be non-empty, unique, and match `^[a-z0-9-]+$`.
+
+- Every `depends_on` entry is exactly the `path` of a planned file (no normalization: `./app.js` does not match `app.js`) and is not the file itself.
+- Every `pages[].path` ends with `.html`, is the `path` of a planned file, and is listed once.
+- Every `pages[].test_ids` entry is one of the `test_ids` **values**. The same id may be on several pages (for example, a menu).
 
 ## files: `list[GeneratedFile]`
 
 | Field | Type | Required | Producer | Consumer |
 |---|---|---|---|---|
 | path | str: safe relative path (see Path rules) | yes | Sinem | İrem, Zeynep, Ceren |
+| content | str | yes | Sinem | İrem, Zeynep, Ceren |
 
 ### Path rules
 
-`PlannedFile.path` and `GeneratedFile.path` are both checked by `check_safe_path` in `core/schemas.py` (same rules as the Developer agent). A path is rejected if it:
+`check_safe_path` in `core/schemas.py` (same rules as the Developer agent) checks `PlannedFile.path`, `PlannedFile.depends_on[]`, `Page.path`, `GeneratedFile.path`, `TestError.paths[]`, `ReviewIssue.paths[]` and the `path` of a `goto` test step. `ReviewIssue.file` and `TestError.file` are not checked. A path is rejected if it:
 
 - is empty or contains a NUL character;
 - is absolute (leading `/` or `\`, or a Windows drive/anchor such as `C:\` or `C:`);
@@ -80,7 +106,6 @@ Each `test_ids` value must be non-empty, unique, and match `^[a-z0-9-]+$`.
 - uses a reserved Windows name (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`), case-insensitive, checked on the part before the first dot (`con.css`, `LPT1.js`).
 
 Nested relative paths such as `css/style.css` are allowed.
-| content | str | yes | Sinem | İrem, Zeynep, Ceren |
 
 ## test_cases: `TestCases`
 
@@ -90,14 +115,40 @@ Nested relative paths such as `css/style.css` are allowed.
 | cases[].criterion_id | str | yes | İrem | runner |
 | cases[].description | str | yes | İrem | runner |
 | cases[].steps | list[TestStep] | yes | İrem | runner |
-| steps[].op | `reload` `click` `check` `uncheck` `fill` `press` `assert_checked` `assert_count` `assert_text` `assert_visible` `assert_hidden` | yes | İrem | runner |
-| steps[].test_id | non-empty str | every op except `reload` | İrem | runner |
-| steps[].value | str | `fill` | İrem | runner |
+| steps[].op | one of the operations below | yes | İrem | runner |
+| steps[].test_id | non-empty str | every op except `reload` and `goto` | İrem | runner |
+| steps[].path | str: safe relative path (see Path rules) | `goto` | İrem | runner |
+| steps[].value | str | `fill`, `select` | İrem | runner |
 | steps[].key | str | `press` | İrem | runner |
 | steps[].checked | bool | `assert_checked` | İrem | runner |
-| steps[].equals | int (not bool) for `assert_count`; str for `assert_text` | `assert_count`, `assert_text` | İrem | runner |
+| steps[].equals | int (not bool) for `assert_count`; str for `assert_text` and `assert_value` | `assert_count`, `assert_text`, `assert_value` | İrem | runner |
 
-These rules match `_validate_step` / `ALLOWED_OPS` in `agents/qa.py`. Types are strict: values are not converted (for example, `"1"` is not accepted as `1`). `TestStep` allows extra fields.
+### Test step operations
+
+| op | Extra fields | What the runner does |
+|---|---|---|
+| `click` | | Clicks the element. |
+| `fill` | `value` | Types `value` into a text `<input>` or `<textarea>`. |
+| `select` | `value` | Chooses the `<option>` of a `<select>` that matches `value` (QA writes the `value` attribute). |
+| `check` / `uncheck` | | Sets the checkbox state. |
+| `hover` | | Moves the mouse over the element. |
+| `press` | `key` | Presses a keyboard key on the element. |
+| `reload` | | Reloads the page. |
+| `goto` | `path` | Opens another page of the app, for example `about.html`. No full URLs or leading `/`. |
+| `assert_visible` / `assert_hidden` | | Waits until the element is visible / hidden or absent. |
+| `assert_enabled` / `assert_disabled` | | Checks that the element is enabled / disabled. |
+| `assert_checked` | `checked` | Checks the checkbox state. |
+| `assert_count` | `equals` (int) | Counts all elements with the `test_id`. |
+| `assert_text` | `equals` (str) | Compares the visible element's text, with surrounding whitespace removed. |
+| `assert_value` | `equals` (str) | Compares the live value of an `<input>`, `<textarea>` or `<select>`. |
+
+Except for `assert_count`, element operations act on the first element with the `test_id`.
+
+The schema checks the fields above. Types are strict: values are not converted (for example, `"1"` is not accepted as `1`). `TestStep` allows extra fields. `agents/qa.py` also requires that:
+
+- every `test_id` is one of the `architecture.test_ids` **values**;
+- every acceptance criterion has at least one case, and each `criterion_id` is a known one;
+- case ids are unique, and `cases` and each `steps` list are not empty.
 
 ## test_report: `TestReport`
 
@@ -108,6 +159,7 @@ These rules match `_validate_step` / `ALLOWED_OPS` in `agents/qa.py`. Types are 
 | errors[].case_id | str | yes | İrem | Sinem |
 | errors[].message | str | yes | İrem | Sinem |
 | errors[].criterion_id / file / location / type | str \| null | no | İrem | Sinem |
+| errors[].paths | list[str] (default `[]`): files related to the error; each a safe path | no | İrem | Sinem |
 
 ## review_report: `ReviewReport`
 
@@ -118,7 +170,7 @@ These rules match `_validate_step` / `ALLOWED_OPS` in `agents/qa.py`. Types are 
 | issues[].severity | `low` `medium` `high` `critical` | yes | Zeynep | revision, Sinem |
 | issues[].category | str | yes | Zeynep | Sinem |
 | issues[].file | str | yes | Zeynep | Sinem |
-| issues[].paths | list[str] (default `[]`): files to change; 1 = single-file, 2+ = cross-file, empty = general | no | Zeynep | Sinem |
+| issues[].paths | list[str] (default `[]`): files to change; 1 = single-file, 2+ = cross-file, empty = general; each a safe path | no | Zeynep | Sinem |
 | issues[].location | str \| null | no | Zeynep | Sinem |
 | issues[].description | str | yes | Zeynep | Sinem |
 | issues[].suggestion | str | yes | Zeynep | Sinem |

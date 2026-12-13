@@ -200,3 +200,167 @@ def test_final_result_negative_revisions():
 def test_unknown_schema_name():
     with pytest.raises(SchemaValidationError, match="unknown schema"):
         validate_output("nope", {})
+
+
+# --- Features, depends_on, pages, error paths --------------------------------
+
+def _requirements_with_features(features):
+    data = _load("developer/requirements.json")
+    data["acceptance_criteria"] = [{"id": "AC-1", "text": "a"}, {"id": "AC-2", "text": "b"}]
+    data["features"] = features
+    return data
+
+
+def _feature(fid="F-1", title="Add items", criteria=("AC-1", "AC-2")):
+    return {"id": fid, "title": title, "criteria": list(criteria)}
+
+
+def _multipage_architecture():
+    data = _load("developer/architecture.json")
+    data["files"] = [
+        {"path": "index.html", "purpose": "home", "depends_on": ["js/app.js"]},
+        {"path": "about.html", "purpose": "about"},
+        {"path": "js/app.js", "purpose": "logic"},
+    ]
+    data["test_ids"] = {"menu": "menu", "add_button": "add-btn"}
+    data["pages"] = [
+        {"path": "index.html", "title": "Home", "test_ids": ["menu", "add-btn"]},
+        {"path": "about.html", "title": "About", "test_ids": ["menu"]},
+    ]
+    return data
+
+
+@pytest.mark.parametrize(
+    "rel,name",
+    [
+        ("developer/requirements.json", "requirements"),
+        ("developer/architecture.json", "architecture"),
+        ("developer/test_report.json", "test_report"),
+        ("developer/review_report.json", "review_report"),
+    ],
+)
+def test_old_format_is_returned_unchanged(rel, name):
+    data = _load(rel)
+    assert validate_output(name, data) == data
+
+
+def test_features_valid_and_order_kept():
+    data = _requirements_with_features(
+        [_feature("F-2", criteria=["AC-2"]), _feature("F-1", criteria=["AC-1"])]
+    )
+    assert validate_output("requirements", data) == data
+
+
+def test_empty_features_is_valid():
+    data = _requirements_with_features([])
+    assert validate_output("requirements", data) == data
+
+
+def test_duplicate_criterion_id_rejected_only_with_features():
+    data = _requirements_with_features([])
+    data["acceptance_criteria"][1]["id"] = "AC-1"
+    assert validate_output("requirements", data) == data
+    data["features"] = [_feature(criteria=["AC-1"])]
+    with pytest.raises(SchemaValidationError, match="'AC-1' is listed twice"):
+        validate_output("requirements", data)
+
+
+@pytest.mark.parametrize(
+    "features,message",
+    [
+        ([_feature("F1")], r"features\.0\.id.*must match"),
+        ([_feature("F-1a")], r"features\.0\.id.*must match"),
+        ([_feature("F-1\n")], r"features\.0\.id.*must match"),
+        ([_feature(title="  ")], r"features\.0\.title"),
+        ([_feature(criteria=[])], r"features\.0\.criteria"),
+        ([_feature(criteria=["AC-1"]), _feature(criteria=["AC-2"])], "'F-1' is used twice"),
+        ([_feature(criteria=["AC-1", "AC-2", "AC-9"])], "unknown acceptance criterion 'AC-9'"),
+        ([_feature(), _feature("F-2", criteria=["AC-1"])], "'AC-1' already belongs"),
+        ([_feature(criteria=["AC-1", "AC-1", "AC-2"])], "'AC-1' already belongs"),
+        ([_feature(criteria=["AC-1"])], r"without a feature: \['AC-2'\]"),
+    ],
+)
+def test_features_invalid(features, message):
+    with pytest.raises(SchemaValidationError, match=message):
+        validate_output("requirements", _requirements_with_features(features))
+
+
+def test_depends_on_and_pages_valid():
+    data = _multipage_architecture()
+    assert validate_output("architecture", data) == data
+
+
+@pytest.mark.parametrize(
+    "deps,message",
+    [
+        (["missing.js"], "'missing.js' is not a planned file"),
+        (["./js/app.js"], "is not a planned file"),
+        (["index.html"], "refers to the file itself"),
+        (["../app.js"], r"files\.0\.depends_on.*must not contain"),
+    ],
+)
+def test_depends_on_invalid(deps, message):
+    data = _multipage_architecture()
+    data["files"][0]["depends_on"] = deps
+    with pytest.raises(SchemaValidationError, match=message):
+        validate_output("architecture", data)
+
+
+@pytest.mark.parametrize(
+    "change,message",
+    [
+        ({"path": "js/app.js"}, r"must end with \.html"),
+        ({"path": "contact.html"}, "'contact.html' is not a planned file"),
+        ({"path": "index.html"}, "'index.html' is listed twice"),
+        ({"path": "../about.html"}, r"pages\.1\.path.*must not contain"),
+        ({"test_ids": ["nope"]}, "'nope' is not in architecture.test_ids"),
+        # test_ids holds data-testid values, not element names
+        ({"test_ids": ["add_button"]}, "'add_button' is not in architecture.test_ids"),
+    ],
+)
+def test_pages_invalid(change, message):
+    data = _multipage_architecture()
+    data["pages"][1].update(change)
+    with pytest.raises(SchemaValidationError, match=message):
+        validate_output("architecture", data)
+
+
+def test_page_without_test_ids():
+    data = _multipage_architecture()
+    del data["pages"][1]["test_ids"]
+    assert validate_output("architecture", data) == data
+
+
+def _report_with_paths(name, key, paths):
+    data = _load(f"developer/{name}.json")
+    data[key][0]["paths"] = paths
+    return data
+
+
+_REPORTS_WITH_PATHS = [("test_report", "errors"), ("review_report", "issues")]
+
+
+@pytest.mark.parametrize("name,key", _REPORTS_WITH_PATHS)
+def test_report_paths_valid(name, key):
+    data = _report_with_paths(name, key, ["index.html", "js/app.js"])
+    assert validate_output(name, data) == data
+
+
+@pytest.mark.parametrize("name,key", _REPORTS_WITH_PATHS)
+@pytest.mark.parametrize("bad", ["../app.js", "/etc/passwd", "con.js", ""])
+def test_report_paths_invalid(name, key, bad):
+    with pytest.raises(SchemaValidationError, match=rf"{key}\.0\.paths"):
+        validate_output(name, _report_with_paths(name, key, [bad]))
+
+
+def test_goto_valid():
+    step = {"op": "goto", "path": "pages/about.html"}
+    assert validate_output("test_cases", _one_step(step))["cases"][0]["steps"][0] == step
+
+
+@pytest.mark.parametrize(
+    "bad", ["../about.html", "/about.html", "//example.com", "http://example.com", ""]
+)
+def test_goto_unsafe_path(bad):
+    with pytest.raises(SchemaValidationError, match=r"steps\.0.*path"):
+        validate_output("test_cases", _one_step({"op": "goto", "path": bad}))

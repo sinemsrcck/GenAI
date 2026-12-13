@@ -60,6 +60,12 @@ def check_safe_path(path: str) -> str:
     return path
 
 
+def _check_safe_paths(paths: list[str]) -> list[str]:
+    for path in paths:
+        check_safe_path(path)
+    return paths
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -71,11 +77,32 @@ class AcceptanceCriterion(_Strict):
     text: str
 
 
+class Feature(_Strict):
+    id: str
+    title: str
+    criteria: list[str] = Field(min_length=1)  # AcceptanceCriterion ids
+
+    @field_validator("id")
+    @classmethod
+    def _check_id(cls, v: str) -> str:
+        if not re.fullmatch(r"F-[0-9]+", v):
+            raise ValueError(f"feature id {v!r} must match ^F-\\d+$")
+        return v
+
+    @field_validator("title")
+    @classmethod
+    def _check_title(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("feature title is empty")
+        return v
+
+
 class Requirements(_Strict):
     id: str
     description: str
     acceptance_criteria: list[AcceptanceCriterion] = Field(min_length=1)
     required_test_ids: list[str] = []
+    features: list[Feature] = []  # list order is the development order
 
     @field_validator("required_test_ids")
     @classmethod
@@ -89,6 +116,35 @@ class Requirements(_Strict):
             seen.add(tid)
         return v
 
+    @model_validator(mode="after")
+    def _check_features(self) -> Requirements:
+        if not self.features:
+            return self
+        # Duplicate criterion ids are only rejected here, so older requirements stay valid.
+        criteria: set[str] = set()
+        for criterion in self.acceptance_criteria:
+            if criterion.id in criteria:
+                raise ValueError(f"acceptance_criteria id {criterion.id!r} is listed twice")
+            criteria.add(criterion.id)
+        feature_ids: set[str] = set()
+        owner: dict[str, str] = {}
+        for i, feature in enumerate(self.features):
+            if feature.id in feature_ids:
+                raise ValueError(f"features[{i}].id {feature.id!r} is used twice")
+            feature_ids.add(feature.id)
+            for ref in feature.criteria:
+                if ref not in criteria:
+                    raise ValueError(f"features[{i}].criteria: unknown acceptance criterion {ref!r}")
+                if ref in owner:
+                    raise ValueError(
+                        f"features[{i}].criteria: {ref!r} already belongs to feature {owner[ref]!r}"
+                    )
+                owner[ref] = feature.id
+        missing = [c.id for c in self.acceptance_criteria if c.id not in owner]
+        if missing:
+            raise ValueError(f"features: acceptance criteria without a feature: {missing}")
+        return self
+
 
 # --- Architecture (Zehra) -------------------------------------------------
 
@@ -101,11 +157,31 @@ class Stack(_Strict):
 class PlannedFile(_Strict):
     path: str
     purpose: str
+    depends_on: list[str] = []  # other planned file paths
 
     @field_validator("path")
     @classmethod
     def _check_path(cls, v: str) -> str:
         return check_safe_path(v)
+
+    @field_validator("depends_on")
+    @classmethod
+    def _check_depends_on(cls, v: list[str]) -> list[str]:
+        return _check_safe_paths(v)
+
+
+class Page(_Strict):
+    path: str
+    title: str
+    test_ids: list[str] = []  # values from Architecture.test_ids
+
+    @field_validator("path")
+    @classmethod
+    def _check_path(cls, v: str) -> str:
+        check_safe_path(v)
+        if not v.endswith(".html"):
+            raise ValueError(f"page path {v!r} must end with .html")
+        return v
 
 
 class Architecture(_Strict):
@@ -113,6 +189,7 @@ class Architecture(_Strict):
     files: list[PlannedFile] = Field(min_length=1)
     design: dict[str, Any]
     test_ids: dict[str, str]
+    pages: list[Page] = []
 
     @field_validator("test_ids")
     @classmethod
@@ -127,6 +204,28 @@ class Architecture(_Strict):
                 raise ValueError(f"test_ids value {tid!r} is used by both {seen[tid]!r} and {name!r}")
             seen[tid] = name
         return v
+
+    @model_validator(mode="after")
+    def _check_references(self) -> Architecture:
+        planned = {f.path for f in self.files}
+        for i, file in enumerate(self.files):
+            for dep in file.depends_on:
+                if dep == file.path:
+                    raise ValueError(f"files[{i}].depends_on: {dep!r} refers to the file itself")
+                if dep not in planned:
+                    raise ValueError(f"files[{i}].depends_on: {dep!r} is not a planned file")
+        test_ids = set(self.test_ids.values())
+        page_paths: set[str] = set()
+        for i, page in enumerate(self.pages):
+            if page.path not in planned:
+                raise ValueError(f"pages[{i}].path: {page.path!r} is not a planned file")
+            if page.path in page_paths:
+                raise ValueError(f"pages[{i}].path: {page.path!r} is listed twice")
+            page_paths.add(page.path)
+            for tid in page.test_ids:
+                if tid not in test_ids:
+                    raise ValueError(f"pages[{i}].test_ids: {tid!r} is not in architecture.test_ids")
+        return self
 
 
 # --- Generated files (Sinem) ----------------------------------------------
@@ -192,6 +291,8 @@ class TestStep(BaseModel):
             # bool is an int subclass; keep the two apart.
             if not isinstance(value, ftype) or (ftype is int and isinstance(value, bool)):
                 raise ValueError(f"op {op!r}: {field!r} must be of type {ftype.__name__}")
+        if op == "goto":
+            check_safe_path(data["path"])
         return data
 
 
@@ -227,6 +328,12 @@ class TestError(_Strict):
     file: Optional[str] = None
     location: Optional[str] = None
     type: Optional[str] = None
+    paths: list[str] = []  # files related to the error
+
+    @field_validator("paths")
+    @classmethod
+    def _check_paths(cls, v: list[str]) -> list[str]:
+        return _check_safe_paths(v)
 
 
 class TestReport(_Strict):
@@ -250,6 +357,11 @@ class ReviewIssue(_Strict):
     location: Optional[str] = None
     description: str
     suggestion: str
+
+    @field_validator("paths")
+    @classmethod
+    def _check_paths(cls, v: list[str]) -> list[str]:
+        return _check_safe_paths(v)
 
 
 class ReviewReport(_Strict):
