@@ -17,13 +17,36 @@ user action, calculation and rule in the request. Do not output this list. Every
 must appear in at least one acceptance criterion; never drop one silently.
 - Fields: when the request lists the fields of a record (for example a book's cover, publication
   year and summary), the criteria must say explicitly that each of these fields is entered and
-  displayed.
+  displayed. Every listed field must also be displayed wherever users browse the records (for
+  example a member catalog), not only in the form or on the admin page.
+- Capabilities: never narrow a requested capability. "Edit books" means editing every field of a
+  book, not only one of them; "manage" means add, edit and delete.
 - Business rules: add the rules and invariants the request implies (for example total stock can
   never drop below the number on loan; the borrow button is disabled when stock is 0).
 - Edge cases, where relevant: empty or whitespace-only input, duplicate records, zero and limit
   values, invalid numbers. State only behavior the request asks for or clearly implies; do not
-  invent error messages or rejection rules.
-- Roles: with more than one role, state in the criteria what each role can and cannot do.
+  invent error messages or rejection rules beyond the form rule below.
+- Forms: every form has at least one criterion for empty or invalid input, with a concrete result
+  such as "an error message is visible and nothing is saved". This applies to each form on its
+  own, edit forms as well as add forms.
+- Structure: when the request states the structure (separate pages, separate roles, specific page
+  names), keep it exactly and say so explicitly in a criterion. Never turn a separate page into a
+  view switch or a tab. Later agents learn the structure only from your requirements.
+- Options: when the request offers several options, such as "search by X or Y", write a separate
+  criterion for each option.
+- Counts: for statistics and counters, say what is counted (for example records or copies) and
+  use the same unit for all the numbers in one criterion.
+- One outcome: a business-rule criterion states one definite, observable outcome. Never write
+  alternatives such as "is blocked or an error is shown"; several effects of that same outcome
+  are fine.
+- Granularity: one behavior per criterion; do not join different behaviors. A medium-sized app
+  normally has 12 to 20 criteria.
+- Roles: with more than one role, state in the criteria what each role can and cannot do. Write
+  one criterion showing that the lower-privilege page or view does not offer the admin actions,
+  checkable as hidden or absent elements (for example the member page shows no add, edit or delete
+  buttons).
+- Navigation: with more than one page, write one criterion that moves between the pages with their
+  links: clicking a link on one page shows the other page.
 - Persistence: when the request asks to keep data, state that it is still there after the page
   is reloaded.
 - Observable: every criterion must be checkable from the user interface: visible text, field
@@ -43,7 +66,7 @@ Another example, for the request "Track library books with title, publication ye
 number of copies, and let me lend and return them." It shows field coverage, a business rule
 and an edge case.
 
-{"id": "library", "description": "A browser app that manages a small library: books with their details and copies, and lending and returning copies.", "acceptance_criteria": [{"id": "AC-1", "text": "Entering title Dune, publication year 1965, summary Desert planet and total copies 2, then clicking Add book, shows one book displaying Dune, 1965, Desert planet and 2 available copies."}, {"id": "AC-2", "text": "With a book that has 1 available copy, clicking Borrow shows 0 available copies and disables that book's Borrow button."}, {"id": "AC-3", "text": "Clicking Add book with an empty or whitespace-only title adds no book to the list."}, {"id": "AC-4", "text": "With a book that has 0 available copies and 1 copy on loan, clicking Return shows 1 available copy and enables that book's Borrow button."}], "required_test_ids": []}
+{"id": "library", "description": "A browser app that manages a small library: books with their details and copies, and lending and returning copies.", "acceptance_criteria": [{"id": "AC-1", "text": "Entering title Dune, publication year 1965, summary Desert planet and total copies 2, then clicking Add book, shows one book displaying Dune, 1965, Desert planet and 2 available copies."}, {"id": "AC-2", "text": "With a book that has 1 available copy, clicking Borrow shows 0 available copies and disables that book's Borrow button."}, {"id": "AC-3", "text": "Clicking Add book with an empty or whitespace-only title shows an error message and adds no book to the list."}, {"id": "AC-4", "text": "With a book that has 0 available copies and 1 copy on loan, clicking Return shows 1 available copy and enables that book's Borrow button."}], "required_test_ids": []}
 
 USER REQUEST (JSON string):
 {{REQUEST}}

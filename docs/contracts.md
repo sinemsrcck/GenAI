@@ -60,6 +60,11 @@ These are checked by `agents/manager.py`, not by the schema.
 - `id`, `description` and every acceptance criterion's `id` and `text` are not blank, and criterion ids are unique.
 - For now the Manager rejects a non-empty `features` list; an empty list is accepted.
 
+The Manager prompt also asks for the following; `parse_response` does not check it:
+
+- With more than one role, one criterion shows that the lower-privilege page or view offers no admin actions (hidden or absent elements).
+- With more than one page, one criterion moves between the pages with their links.
+
 If an answer fails validation, `ManagerAgent.run()` asks the model once more, with the problem added to the prompt. If that answer also fails, `ManagerAgentError` reports both errors, without quoting model output. Failed LLM calls (timeout, HTTP errors, cut-off output) are not retried by the agent.
 
 ### Features
@@ -104,6 +109,14 @@ These are checked by `parse_response` in `agents/architect.py`, not by the schem
 - With **two or more** `.html` files, `pages` is required: every `.html` file is listed (including `index.html`), and every `test_ids` value is on at least one page. QA can use this to know which page to open with `goto`.
 - With one `.html` file, `pages` is optional and may list only some test ids.
 - `design.criteria_coverage` is optional for validation (the Architect prompt asks for it). If present, every acceptance criterion id is a key, there are no unknown ids, and every value is a list of `test_ids` **values**. The list may be empty (for example, a purely visual criterion).
+
+The Architect prompt also asks for the following; `parse_response` does not check it:
+
+- Each script's `purpose` names, by file name, the page or pages that load it (shared scripts too).
+- A stylesheet's `depends_on` lists the HTML pages it styles and the scripts that create elements or add classes it styles.
+- A shared script (for example a data store) does not need an `.html` file in its `depends_on`.
+- Every navigation link test id is in the `design.criteria_coverage` list of at least one criterion.
+- A criterion that requires something to be absent (for example no admin actions on the member page) lists the `test_ids` values of the elements that must not be there; QA checks them with `assert_hidden` or `assert_count` 0.
 
 If an answer fails validation, `ArchitectAgent.run()` asks the model once more, with the error added to the prompt. If that answer also fails, `ArchitectAgentError` reports both errors. Failed LLM calls (timeout, HTTP errors, cut-off output) are not retried by the agent.
 
