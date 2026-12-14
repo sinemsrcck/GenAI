@@ -58,10 +58,15 @@ Each `required_test_ids` value must match `^[a-z0-9-]+$` and be unique. The Arch
 These are checked by `agents/manager.py`, not by the schema.
 
 - `id`, `description` and every acceptance criterion's `id` and `text` are not blank, and criterion ids are unique.
-- For now the Manager rejects a non-empty `features` list; an empty list is accepted.
+- `features` may be empty or filled. The Features rules below are checked by the schema.
 
 The Manager prompt also asks for the following; `parse_response` does not check it:
 
+- A small app (one main behavior, or fewer than 6 acceptance criteria) has `"features": []`.
+- Otherwise there are 2 to 4 features with ids `F-1`, `F-2`, ... in build order: the foundation (data model and main page) first, then the behaviors that depend on it, and roles and navigation last.
+- Feature titles are short and user-facing.
+- Every criterion is testable with its own and earlier features only, and stays true after later features are added (QA cases run again after each feature).
+- A form with all its fields, and any role switch or gate that other actions depend on, belong to the first feature that needs them. Of the role and navigation criteria, only cross-page navigation and checks that admin actions are absent come last.
 - With more than one role, one criterion shows that the lower-privilege page or view offers no admin actions (hidden or absent elements).
 - With more than one page, one criterion moves between the pages with their links.
 
@@ -69,14 +74,14 @@ If an answer fails validation, `ManagerAgent.run()` asks the model once more, wi
 
 ### Features
 
-The order of `features` is the development order. An empty or missing list means the app is built in one step. When the list is not empty:
+The Manager produces `features`. The order of the list is the development order. An empty or missing list means the app is built in one step. When the list is not empty:
 
 - feature ids are unique;
 - acceptance criterion ids are unique;
 - every id in `features[].criteria` exists in `acceptance_criteria`;
 - every acceptance criterion belongs to exactly one feature (none missing, none repeated).
 
-The orchestrator cannot build feature by feature yet: it currently stops a project whose `features` list is not empty (see `docs/orchestration.md`).
+The orchestrator builds a non-empty list feature by feature (see `docs/orchestration.md`).
 
 ## architecture: `Architecture`
 

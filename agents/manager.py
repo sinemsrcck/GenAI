@@ -51,11 +51,6 @@ def parse_response(raw: str) -> dict:
     except (ValueError, RecursionError):
         raise ManagerAgentError("LLM response is not valid JSON.") from None
 
-    # Checked before the schema, so a retry removes the field instead of repairing it.
-    # The orchestrator cannot build feature by feature yet.
-    if isinstance(data, dict) and data.get("features"):
-        raise ManagerAgentError('Requirements must not contain a "features" field; remove it.')
-
     try:
         requirements = validate_output("requirements", data)
     except SchemaValidationError as exc:

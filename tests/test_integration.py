@@ -16,6 +16,7 @@ exists and playwright is installed. The real-LLM test also needs DEVCREW_E2E_REA
 import importlib.util
 import json
 import os
+import re
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -698,6 +699,49 @@ class TestEndToEnd(unittest.TestCase):
         for name, test_id in architecture["test_ids"].items():
             with self.subTest(test_id=name):
                 self.assertIn(test_id, all_content)
+
+    def test_e2e_mock_llm_builds_feature_by_feature(self):
+        """A Manager feature plan drives the real Developer, QA and orchestrator, one feature at a time."""
+        features = [
+            {"id": "F-1", "title": "Add tasks", "criteria": ["AC-1", "AC-2"]},
+            {"id": "F-2", "title": "Complete, delete and keep tasks", "criteria": ["AC-3", "AC-4", "AC-5"]},
+        ]
+        requirements = dict(load_json(DEV_FIXTURES / "requirements.json"), features=features)
+        all_cases = load_json(QA_FIXTURES / "test_cases.json")["cases"]
+        prompts = {"Developer Agent": [], "QA Engineer": []}
+
+        def fake_llm(prompt):
+            if "You are the Developer Agent" in prompt:
+                prompts["Developer Agent"].append(prompt)
+            elif "You are the QA Engineer" in prompt:
+                scope = features[len(prompts["QA Engineer"])]["criteria"]
+                prompts["QA Engineer"].append(prompt)
+                return json.dumps({"cases": [c for c in all_cases if c["criterion_id"] in scope]})
+            elif "Project Manager" in prompt.splitlines()[0]:
+                return json.dumps(requirements)
+            return self.fake_llm(prompt)
+
+        final = self.run_pipeline(fake_llm)
+
+        self.assertEqual(validate_output("final_result", final), final)
+        self.assertEqual(final["status"], "success", final.get("logs"))
+        self.assertEqual(final["revisions"], 0)
+        self.assertEqual(final["reports"]["requirements"]["features"], features)
+
+        built = [re.search(r"Build only this feature now: .*\(criteria ([^)]*)\)", p).group(1)
+                 for p in prompts["Developer Agent"]]
+        self.assertEqual(list(dict.fromkeys(built)), ["AC-1, AC-2", "AC-3, AC-4, AC-5"])
+        self.assertEqual(built, sorted(built))  # no file of F-2 is generated before F-1 is done
+        self.assertEqual(len(prompts["QA Engineer"]), 2)
+
+        # The last browser run covers the cases of both features.
+        report = final["reports"]["test_report"]
+        self.assertTrue(report["passed"], report["errors"])
+        self.assertEqual([c["id"] for c in report["cases"]],
+                         ["F-1:TC-1", "F-1:TC-2", "F-2:TC-3", "F-2:TC-4", "F-2:TC-5"])
+        architecture = load_json(DEV_FIXTURES / "architecture.json")
+        self.assertEqual(sorted(f["path"] for f in final["files"]),
+                         sorted(f["path"] for f in architecture["files"]))
 
     @unittest.skipUnless(os.environ.get("DEVCREW_E2E_REAL") == "1", "set DEVCREW_E2E_REAL=1 to call the real LLM")
     def test_e2e_real_llm(self):
