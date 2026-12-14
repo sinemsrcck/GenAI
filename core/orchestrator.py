@@ -98,7 +98,7 @@ def _feature_test_cases(model, requirements: dict, architecture: dict, files: li
     paths = {file["path"] for file in files}
     qa_requirements = deepcopy(requirements)
     qa_requirements.pop("features", None)
-    qa_requirements["acceptance_criteria"] = criteria
+    qa_requirements["acceptance_criteria"] = deepcopy(criteria)
 
     qa_architecture = deepcopy(architecture)
     qa_architecture["files"] = [file for file in qa_architecture["files"] if file["path"] in paths]
@@ -108,8 +108,28 @@ def _feature_test_cases(model, requirements: dict, architecture: dict, files: li
         {test_id for page in pages for test_id in page.get("test_ids", [])}
         - {test_id for page in existing_pages for test_id in page.get("test_ids", [])}
     )
+    coverage = architecture["design"].get("criteria_coverage", {})
+    active_criteria = set(ids)
+    for feature in requirements.get("features", []):
+        if feature["id"] == scope["id"]:
+            break
+        active_criteria.update(feature["criteria"])
+    active_ids = {
+        test_id for criterion in active_criteria for test_id in coverage.get(criterion, [])
+    }
+    future_ids = {
+        test_id for criterion, test_ids in coverage.items() if criterion not in active_criteria
+        for test_id in test_ids
+    }
+    # A shared selector or a required current selector must remain testable,
+    # even if the current implementation does not create its element yet.
+    unavailable_ids = (unavailable_ids | future_ids) - active_ids
     if "pages" in qa_architecture:
-        qa_architecture["pages"] = existing_pages
+        qa_architecture["pages"] = [
+            {**page, "test_ids": [test_id for test_id in page.get("test_ids", [])
+                                 if test_id not in unavailable_ids]}
+            for page in existing_pages
+        ]
     qa_architecture["test_ids"] = {
         name: test_id for name, test_id in qa_architecture["test_ids"].items()
         if test_id not in unavailable_ids
