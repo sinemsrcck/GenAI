@@ -159,7 +159,7 @@ Nested relative paths such as `css/style.css` are allowed.
 | steps[].value | str | `fill`, `select` | İrem | runner |
 | steps[].key | str | `press` | İrem | runner |
 | steps[].checked | bool | `assert_checked` | İrem | runner |
-| steps[].equals | int (not bool) for `assert_count`; str for `assert_text` and `assert_value` | `assert_count`, `assert_text`, `assert_value` | İrem | runner |
+| steps[].equals | int (not bool) for `assert_count`; str for `assert_text`, `assert_value`, `assert_any_text` and `assert_no_text` | `assert_count`, `assert_text`, `assert_value`, `assert_any_text`, `assert_no_text` | İrem | runner |
 
 ### Test step operations
 
@@ -179,8 +179,10 @@ Nested relative paths such as `css/style.css` are allowed.
 | `assert_count` | `equals` (int) | Counts all elements with the `test_id`. |
 | `assert_text` | `equals` (str) | Compares the visible element's text, with surrounding whitespace removed. |
 | `assert_value` | `equals` (str) | Compares the live value of an `<input>`, `<textarea>` or `<select>`. |
+| `assert_any_text` | `equals` (str) | Passes if at least one element with the `test_id` has exactly this text (surrounding whitespace removed). Content-based, not positional. |
+| `assert_no_text` | `equals` (str) | Passes if no element with the `test_id` has this text. Like `assert_hidden`, it is exempt from the page rule (the element may be absent). |
 
-Except for `assert_count`, element operations act on the first element with the `test_id`.
+Except for `assert_count`, `assert_any_text` and `assert_no_text`, element operations act on the first element with the `test_id`.
 
 The schema checks the fields above. Types are strict: values are not converted (for example, `"1"` is not accepted as `1`). `TestStep` allows extra fields. `agents/qa.py` also requires that:
 
