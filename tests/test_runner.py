@@ -258,6 +258,34 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertIn("expected 1 matching element(s), got 3", report["cases"][0]["message"])
 
+    def test_assert_text_only_checks_the_first_match(self):
+        # Demonstrates why assert_any_text/assert_no_text exist: a seed/pre-existing
+        # item ("a") sits before the one actually being checked ("b"), and assert_text
+        # (positional, .first) cannot see past it.
+        report = self.run_case([{"op": "assert_text", "test_id": "item", "equals": "b"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("expected text 'b', got 'a'", report["cases"][0]["message"])
+
+    def test_assert_any_text_finds_content_regardless_of_position(self):
+        report = self.run_case([{"op": "assert_any_text", "test_id": "item", "equals": "b"}])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_assert_any_text_fails_when_nothing_matches(self):
+        report = self.run_case([{"op": "assert_any_text", "test_id": "item", "equals": "z"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("expected some element to have text 'z'", report["cases"][0]["message"])
+
+    def test_assert_no_text_passes_when_nothing_matches(self):
+        report = self.run_case([{"op": "assert_no_text", "test_id": "item", "equals": "z"}])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_assert_no_text_fails_when_something_still_matches(self):
+        # The exact bug Zehra reported: deleting/renaming one item away is not enough
+        # to prove its content is gone if other same-test_id items remain (seed data).
+        report = self.run_case([{"op": "assert_no_text", "test_id": "item", "equals": "b"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("expected no element to have text 'b', but 1 did", report["cases"][0]["message"])
+
     def test_select_chooses_dropdown_option(self):
         # <select>.text_content() returns every <option>'s text, not just the selected
         # one, so this only confirms select_option() itself ran without error (unlike

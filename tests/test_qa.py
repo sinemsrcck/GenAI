@@ -267,7 +267,8 @@ class TestStepValidation(QAAgentTestBase):
     EXTRA_FIELD_FOR_OP = {"fill": ("value", "x"), "select": ("value", "x"), "press": ("key", "Enter"),
                           "goto": ("path", "about.html"),
                           "assert_checked": ("checked", True), "assert_count": ("equals", 1),
-                          "assert_text": ("equals", "x"), "assert_value": ("equals", "x")}
+                          "assert_text": ("equals", "x"), "assert_value": ("equals", "x"),
+                          "assert_any_text": ("equals", "x"), "assert_no_text": ("equals", "x")}
 
     def test_goto_rejects_absolute_url(self):
         self.assert_rejected(self.replace_steps([{"op": "goto", "path": "https://evil.example/"}]),
@@ -492,6 +493,18 @@ class TestMultiPageGoto(unittest.TestCase):
         # count of an id restricted to a page you are not on is still a real mismatch.
         with self.assertRaises(QAAgentError) as ctx:
             self.parse([{"op": "assert_count", "test_id": "add-book-btn", "equals": 2}])
+        self.assertIn("add-book-btn", str(ctx.exception))
+
+    def test_assert_no_text_for_other_page_id_never_needs_goto(self):
+        # Same reasoning as assert_hidden: proving specific content is absent from the
+        # current page is valid regardless of which page the id is otherwise scoped to.
+        cases = self.parse([{"op": "assert_no_text", "test_id": "add-book-btn", "equals": "Add"}])
+        self.assertEqual(len(cases[0]["steps"]), 1)
+
+    def test_assert_any_text_for_other_page_id_still_needs_goto(self):
+        # assert_any_text asserts presence, so it is not exempt like assert_no_text.
+        with self.assertRaises(QAAgentError) as ctx:
+            self.parse([{"op": "assert_any_text", "test_id": "add-book-btn", "equals": "Add"}])
         self.assertIn("add-book-btn", str(ctx.exception))
 
     def test_no_pages_field_keeps_old_behavior(self):

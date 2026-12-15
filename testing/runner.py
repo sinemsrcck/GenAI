@@ -145,6 +145,24 @@ def _wait_for_count(locator, expected: int, timeout_ms: int) -> int:
     return actual
 
 
+def _matching_text_count(locator, expected: str) -> int:
+    """How many elements matching the locator have trimmed text content exactly equal
+    to `expected` - a content-based check, unlike assert_count's plain element count."""
+    count = locator.count()
+    return sum(1 for i in range(count) if (locator.nth(i).text_content() or "").strip() == expected)
+
+
+def _wait_for_text(locator, expected: str, want_match: bool, timeout_ms: int) -> int:
+    """Poll _matching_text_count until it is > 0 (want_match=True) or == 0
+    (want_match=False), or timeout. Returns the final count either way."""
+    deadline = time.monotonic() + timeout_ms / 1000
+    actual = _matching_text_count(locator, expected)
+    while ((actual == 0) if want_match else (actual != 0)) and time.monotonic() < deadline:
+        time.sleep(0.1)
+        actual = _matching_text_count(locator, expected)
+    return actual
+
+
 def _run_step(page, step: dict, timeout_ms: int, base_url: str) -> None:
     op = step["op"]
     if op == "reload":
@@ -163,6 +181,18 @@ def _run_step(page, step: dict, timeout_ms: int, base_url: str) -> None:
         actual = _wait_for_count(base_locator, step["equals"], timeout_ms)
         if actual != step["equals"]:
             raise AssertionError(f"expected {step['equals']} matching element(s), got {actual}")
+        return
+    if op == "assert_any_text":
+        # Content-based, not positional: passes if any matching element has this text,
+        # regardless of where it sits among others (e.g. pre-existing/seed items).
+        actual = _wait_for_text(base_locator, step["equals"], want_match=True, timeout_ms=timeout_ms)
+        if actual == 0:
+            raise AssertionError(f"expected some element to have text {step['equals']!r}, none did")
+        return
+    if op == "assert_no_text":
+        actual = _wait_for_text(base_locator, step["equals"], want_match=False, timeout_ms=timeout_ms)
+        if actual != 0:
+            raise AssertionError(f"expected no element to have text {step['equals']!r}, but {actual} did")
         return
 
     locator = base_locator.first
