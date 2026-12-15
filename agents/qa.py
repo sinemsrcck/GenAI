@@ -171,6 +171,19 @@ def build_prompt(requirements: dict, architecture: dict, template: Optional[str]
     return _PLACEHOLDER.sub(lambda m: values.get(m.group(1), m.group(0)), template)
 
 
+def _check_test_id_on_page(test_id: str, field: str, valid_test_ids: set, test_id_pages: dict,
+                            current_page: Optional[str], exempt: bool) -> None:
+    if test_id not in valid_test_ids:
+        raise QAAgentError(f"{field} uses an unknown test id: {test_id!r}")
+    pages_for_id = test_id_pages.get(test_id)
+    if pages_for_id and current_page is not None and current_page not in pages_for_id and not exempt:
+        raise QAAgentError(
+            f"{field} uses test id {test_id!r}, which architecture.pages only lists on "
+            f"{sorted(pages_for_id)!r}, but the case is on {current_page!r}. Add a 'goto' "
+            f"step to one of those pages before this step."
+        )
+
+
 def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages: dict,
                     current_page: Optional[str]):
     """Validate one step. Returns (step, new_current_page): the "goto" target, None
@@ -189,8 +202,6 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages
         if not isinstance(test_id, str) or not test_id.strip():
             raise QAAgentError(f"{prefix} ({op}) is missing a non-empty 'test_id'.")
         _check_utf8(test_id, f"{prefix}.test_id")
-        if test_id not in valid_test_ids:
-            raise QAAgentError(f"{prefix} uses an unknown test id: {test_id!r}")
 
         # assert_hidden, assert_count checking for 0, and assert_no_text all confirm
         # something is absent - exactly how a page-restricted id is shown to not leak
@@ -201,13 +212,23 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages
             op in ("assert_hidden", "assert_no_text")
             or (op == "assert_count" and step.get("equals") == 0)
         )
-        pages_for_id = test_id_pages.get(test_id)
-        if pages_for_id and current_page is not None and current_page not in pages_for_id and not checks_absence:
-            raise QAAgentError(
-                f"{prefix} uses test id {test_id!r}, which architecture.pages only lists on "
-                f"{sorted(pages_for_id)!r}, but the case is on {current_page!r}. Add a 'goto' "
-                f"step to one of those pages before this step."
-            )
+        _check_test_id_on_page(test_id, prefix, valid_test_ids, test_id_pages, current_page, checks_absence)
+
+        within = step.get("within")
+        if within is not None:
+            if not isinstance(within, dict):
+                raise QAAgentError(f"{prefix}.within must be an object.")
+            within_id, has_text = within.get("test_id"), within.get("has_text")
+            if not isinstance(within_id, str) or not within_id.strip():
+                raise QAAgentError(f"{prefix}.within.test_id must be a non-empty string.")
+            _check_utf8(within_id, f"{prefix}.within.test_id")
+            if not isinstance(has_text, str) or not has_text.strip():
+                raise QAAgentError(f"{prefix}.within.has_text must be a non-empty string.")
+            _check_utf8(has_text, f"{prefix}.within.has_text")
+            # The container itself is always a presence reference (you are finding the
+            # row that has this text), so it is never exempt like the step's own op can be.
+            _check_test_id_on_page(within_id, f"{prefix}.within", valid_test_ids, test_id_pages,
+                                    current_page, exempt=False)
 
     for field, field_type in _EXTRA_FIELDS.get(op, {}).items():
         if field not in step:

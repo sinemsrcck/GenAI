@@ -174,7 +174,16 @@ def _run_step(page, step: dict, timeout_ms: int, base_url: str) -> None:
         page.goto(f"{base_url}/{step['path']}", timeout=timeout_ms)
         return
 
-    base_locator = page.locator(_selector(step["test_id"]))
+    if "within" in step:
+        # Scopes every lookup below to the container row/card that has this text, so an
+        # action or assertion reaches the one matching item (e.g. the newly added or
+        # specifically-named one) instead of always the first test_id match on the page
+        # (which could be seed/pre-existing data).
+        within = step["within"]
+        container = page.locator(_selector(within["test_id"])).filter(has_text=within["has_text"])
+        base_locator = container.locator(_selector(step["test_id"]))
+    else:
+        base_locator = page.locator(_selector(step["test_id"]))
     if op == "assert_count":
         # Must count every match, not just the first: .first below would always
         # report 0 or 1 regardless of how many elements actually matched.
