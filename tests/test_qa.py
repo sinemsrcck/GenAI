@@ -290,6 +290,45 @@ class TestStepValidation(QAAgentTestBase):
         cases = self.run_agent(self.replace_steps([{"op": "goto", "path": "pages/about.html"}]))
         self.assertEqual(cases[0]["steps"][0], {"op": "goto", "path": "pages/about.html"})
 
+    def test_within_accepts_valid_container(self):
+        step = {"op": "click", "test_id": "delete-btn",
+                "within": {"test_id": "todo-item", "has_text": "Buy milk"}}
+        cases = self.run_agent(self.replace_steps([step]))
+        self.assertEqual(cases[0]["steps"][0], step)
+
+    def test_within_rejects_non_object(self):
+        self.assert_rejected(
+            self.replace_steps([{"op": "click", "test_id": "delete-btn", "within": "todo-item"}]),
+            "within must be an object",
+        )
+
+    def test_within_rejects_missing_test_id(self):
+        self.assert_rejected(
+            self.replace_steps([{"op": "click", "test_id": "delete-btn",
+                                  "within": {"has_text": "Buy milk"}}]),
+            "within.test_id must be a non-empty string",
+        )
+
+    def test_within_rejects_blank_has_text(self):
+        self.assert_rejected(
+            self.replace_steps([{"op": "click", "test_id": "delete-btn",
+                                  "within": {"test_id": "todo-item", "has_text": "  "}}]),
+            "within.has_text must be a non-empty string",
+        )
+
+    def test_within_rejects_unknown_container_test_id(self):
+        self.assert_rejected(
+            self.replace_steps([{"op": "click", "test_id": "delete-btn",
+                                  "within": {"test_id": "not-a-real-id", "has_text": "x"}}]),
+            "within uses an unknown test id: 'not-a-real-id'",
+        )
+
+    def test_within_not_allowed_on_reload_or_goto(self):
+        # Neither op targets a single element, so "within" (silently) has nothing to
+        # scope - it is only validated (and used) for ops that take a "test_id".
+        cases = self.run_agent(self.replace_steps([{"op": "reload", "within": {"test_id": "x", "has_text": "y"}}]))
+        self.assertEqual(cases[0]["steps"][0]["op"], "reload")
+
     def test_all_ops_with_minimal_valid_step_accepted(self):
         for op in ALLOWED_OPS:
             with self.subTest(op=op):
@@ -505,6 +544,16 @@ class TestMultiPageGoto(unittest.TestCase):
         # assert_any_text asserts presence, so it is not exempt like assert_no_text.
         with self.assertRaises(QAAgentError) as ctx:
             self.parse([{"op": "assert_any_text", "test_id": "add-book-btn", "equals": "Add"}])
+        self.assertIn("add-book-btn", str(ctx.exception))
+
+    def test_within_scoped_to_other_page_container_still_needs_goto(self):
+        # The container in "within" is always a presence reference, so it gets the
+        # same page check as any other test_id use - never exempt.
+        with self.assertRaises(QAAgentError) as ctx:
+            self.parse([{
+                "op": "click", "test_id": "add-book-btn",
+                "within": {"test_id": "add-book-btn", "has_text": "x"},
+            }])
         self.assertIn("add-book-btn", str(ctx.exception))
 
     def test_no_pages_field_keeps_old_behavior(self):
