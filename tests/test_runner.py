@@ -367,6 +367,62 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
         self.assertEqual(report["errors"][0]["paths"], ["index.html"])
 
 
+# --- "within": the same seed-data bug as assert_any_text/assert_no_text, but for
+# --- actions (click, fill, ...), which still always hit the *first* test_id match.
+
+BOOK_ROWS_HTML = """<!DOCTYPE html>
+<html><body>
+<div data-testid="book-row"><span data-testid="book-title">Dune</span>
+  <button data-testid="delete-btn" onclick="this.closest('[data-testid=book-row]').remove()">Delete</button></div>
+<div data-testid="book-row"><span data-testid="book-title">1984</span>
+  <button data-testid="delete-btn" onclick="this.closest('[data-testid=book-row]').remove()">Delete</button></div>
+<div data-testid="book-row"><span data-testid="book-title">Brave New World</span>
+  <button data-testid="delete-btn" onclick="this.closest('[data-testid=book-row]').remove()">Delete</button></div>
+</body></html>
+"""
+
+BOOK_ROWS_FILES = [{"path": "index.html", "content": BOOK_ROWS_HTML}]
+
+
+class TestWithinScopesActionsToOneRow(unittest.TestCase):
+    """Zehra's second finding: assert_any_text/assert_no_text fixed assertions, but a
+    bare action (click, fill, ...) still reaches the first test_id match - "within"
+    scopes it to the one row/card that has specific text instead."""
+
+    def run_case(self, steps):
+        case = {"id": "TC-1", "criterion_id": "AC-1", "description": "d", "steps": steps}
+        return runner().run(BOOK_ROWS_FILES, [case])
+
+    def test_click_without_within_deletes_the_first_row(self):
+        # The bug as reported: a plain click on "delete-btn" always removes Dune
+        # (the first row), never the book the case actually meant to delete.
+        report = self.run_case([
+            {"op": "click", "test_id": "delete-btn"},
+            {"op": "assert_no_text", "test_id": "book-title", "equals": "Dune"},
+            {"op": "assert_any_text", "test_id": "book-title", "equals": "1984"},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_click_within_deletes_the_matching_row_only(self):
+        report = self.run_case([
+            {"op": "click", "test_id": "delete-btn",
+             "within": {"test_id": "book-row", "has_text": "1984"}},
+            {"op": "assert_no_text", "test_id": "book-title", "equals": "1984"},
+            {"op": "assert_any_text", "test_id": "book-title", "equals": "Dune"},
+            {"op": "assert_any_text", "test_id": "book-title", "equals": "Brave New World"},
+            {"op": "assert_count", "test_id": "book-row", "equals": 2},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_within_no_container_match_fails_the_case_not_the_suite(self):
+        report = self.run_case([
+            {"op": "click", "test_id": "delete-btn",
+             "within": {"test_id": "book-row", "has_text": "Nonexistent Title"}},
+        ])
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["cases"][0]["status"], "failed")
+
+
 class TestSuiteTimeoutScalesWithCaseCount(unittest.TestCase):
     """The total time budget comes from core.budgets when not overridden explicitly
     (Seray's core/budgets.py wiring), including TEST_SUITE_SECONDS_PER_CASE scaling."""

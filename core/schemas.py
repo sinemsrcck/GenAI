@@ -258,6 +258,14 @@ _STEP_EXTRA_FIELDS: dict[str, dict[str, type]] = {
 }
 
 
+class Within(_Strict):
+    """Scopes a step to the one container (e.g. a book row) with this text, instead of
+    the page's first test_id match - see TestStep.within."""
+
+    test_id: StrictStr
+    has_text: StrictStr
+
+
 class TestStep(BaseModel):
     model_config = ConfigDict(extra="allow")
     __test__ = False  # not a pytest test class
@@ -268,6 +276,7 @@ class TestStep(BaseModel):
         "assert_no_text", "assert_visible", "assert_hidden", "assert_enabled", "assert_disabled",
     ]
     test_id: Optional[str] = None
+    within: Optional[Within] = None
     path: Optional[StrictStr] = None
     value: Optional[StrictStr] = None
     key: Optional[StrictStr] = None
