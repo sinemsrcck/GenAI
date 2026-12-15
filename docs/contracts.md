@@ -155,6 +155,7 @@ Nested relative paths such as `css/style.css` are allowed.
 | cases[].steps | list[TestStep] | yes | İrem | runner |
 | steps[].op | one of the operations below | yes | İrem | runner |
 | steps[].test_id | non-empty str | every op except `reload` and `goto` | İrem | runner |
+| steps[].within | object `{"test_id": str, "has_text": str}`, both non-empty; `test_id` must be one of the `architecture.test_ids` values | no; any op except `reload` and `goto` | İrem | runner |
 | steps[].path | str: safe relative path (see Path rules) | `goto` | İrem | runner |
 | steps[].value | str | `fill`, `select` | İrem | runner |
 | steps[].key | str | `press` | İrem | runner |
@@ -183,6 +184,8 @@ Nested relative paths such as `css/style.css` are allowed.
 | `assert_no_text` | `equals` (str) | Passes if no element with the `test_id` has this text. Like `assert_hidden`, it is exempt from the page rule (the element may be absent). |
 
 Except for `assert_count`, `assert_any_text` and `assert_no_text`, element operations act on the first element with the `test_id`.
+
+Optional `within` scopes a step to a container instead of the first match on the page: the runner picks the elements with `within.test_id` whose text contains `within.has_text`, then looks for the step's `test_id` inside them. This lets a step reach one specific row or card (for example the newly added item) rather than seed data. It applies to every op except `reload` and `goto`, including `assert_count`, `assert_any_text` and `assert_no_text`. The page rule always applies to `within.test_id`: it is a presence reference, so it is never exempt, even when the step's own op is `assert_hidden`, `assert_no_text` or `assert_count` 0.
 
 The schema checks the fields above. Types are strict: values are not converted (for example, `"1"` is not accepted as `1`). `TestStep` allows extra fields. `agents/qa.py` also requires that:
 
