@@ -168,10 +168,11 @@ review and cumulative regression pass.
 
 With no features or an empty list the legacy two-argument Developer flow is used.
 Developer supports the keyword-only `files` and `feature` arguments and returns
-all files built so far. The current Manager prompt and parser on main still
-suppress nonempty features. The prepared Manager behavior would keep features
-empty for simple apps and group larger apps into meaningful increments. Avoid
-unnecessary splits: the team estimated one three-feature example could rise
+all files built so far.
+
+The Manager returns an empty features list for small apps and groups larger apps into 2 to 4 features (see docs/contracts.md).
+This behavior takes effect when [PR #53](https://github.com/sinemsrcck/GenAI/pull/53)
+is merged. Avoid unnecessary splits: the team estimated one three-feature example could rise
 from about 9 to 17 LLM calls. Actual counts depend on files, QA and retries.
 
 ## Optional fallback provider
