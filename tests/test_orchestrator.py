@@ -687,3 +687,76 @@ def test_multifeature_mock_developer_with_real_qa_and_browser(feature_pipeline, 
     assert llm.call_count == 2
     assert [case["criterion_id"] for case in result["reports"]["test_report"]["cases"]] == ["AC-1", "AC-2"]
     assert result["reports"]["test_report"]["passed"]
+
+
+def test_single_page_feature_qa_hides_future_targets_but_keeps_missing_current(monkeypatch):
+    requirements = {
+        **REQUIREMENTS,
+        "acceptance_criteria": [*REQUIREMENTS["acceptance_criteria"], {"id": "AC-2", "text": "Search."}],
+        "features": [
+            {"id": "F-1", "title": "Counter", "criteria": ["AC-1"]},
+            {"id": "F-2", "title": "Search", "criteria": ["AC-2"]},
+        ],
+        "required_test_ids": ["count", "search", "nav"],
+    }
+    architecture = {
+        **ARCHITECTURE,
+        "pages": [{"path": "index.html", "title": "App", "test_ids": ["count", "search", "nav"]}],
+        "test_ids": {"count": "count", "search": "search", "nav": "nav"},
+        "design": {"criteria_coverage": {"AC-1": ["count", "nav"], "AC-2": ["search", "nav"]}},
+    }
+    qa = Mock()
+    monkeypatch.setattr(orchestrator, "QAAgent", Mock(return_value=Mock(run=qa)))
+    first, second = orchestrator._feature_scopes(requirements)
+    qa.return_value = CASES
+    orchestrator._feature_test_cases(Mock(), requirements, architecture, [
+        {"path": "index.html", "content": '<nav data-testid="nav"></nav>'},
+    ], first)
+    scoped_requirements, scoped_architecture = qa.call_args.args
+    assert scoped_architecture["test_ids"] == {"count": "count", "nav": "nav"}
+    assert scoped_architecture["pages"][0]["test_ids"] == ["count", "nav"]
+    assert scoped_requirements["required_test_ids"] == ["count", "nav"]
+    assert scoped_architecture["design"]["criteria_coverage"] == {"AC-1": ["count", "nav"]}
+
+    qa.return_value = [{**CASES[0], "criterion_id": "AC-2"}]
+    orchestrator._feature_test_cases(Mock(), requirements, architecture, app(0), second)
+    assert qa.call_args.args[1]["test_ids"] == architecture["test_ids"]
+    assert architecture["pages"][0]["test_ids"] == ["count", "search", "nav"]
+    assert requirements["required_test_ids"] == ["count", "search", "nav"]
+
+
+@pytest.mark.parametrize("missing_current", [False, True])
+def test_single_page_scope_with_real_qa_and_chromium(feature_pipeline, monkeypatch, missing_current):
+    from agents.qa import QAAgent
+    from testing.runner import TestRunner
+
+    calls, _, architecture, _ = feature_pipeline
+    architecture["files"] = ARCHITECTURE["files"]
+    architecture["pages"] = [{"path": "index.html", "title": "App", "test_ids": ["count", "details"]}]
+    first = {"path": "index.html", "content": '<output data-testid="count">0</output>'}
+    second = {**first, "content": first["content"] + '<input data-testid="details">'}
+    initial = {**first, "content": "<output>0</output>"} if missing_current else first
+    calls.DeveloperAgent.side_effect = [[initial], [second]]
+    calls.RevisionAgent.side_effect = [{"files": [first]}]
+
+    def qa_response(prompt):
+        second_round = "AC-2" in prompt
+        assert ('"details"' in prompt) == second_round
+        case = CASES[0] if not second_round else {
+            **CASES[0], "criterion_id": "AC-2",
+            "steps": [{"op": "assert_visible", "test_id": "details"}],
+        }
+        return json.dumps({"cases": [case]})
+
+    runner = Mock(wraps=TestRunner(action_timeout_ms=1000).run)
+    monkeypatch.setattr(orchestrator, "QAAgent", QAAgent)
+    monkeypatch.setattr(orchestrator, "TestRunner", Mock(return_value=Mock(run=runner)))
+    result = orchestrator.run_project(REQUEST, llm=Mock(side_effect=qa_response))
+
+    assert result["status"] == "success", result["logs"]
+    assert result["revisions"] == int(missing_current)
+    assert calls.RevisionAgent.call_count == int(missing_current)
+    assert [case["criterion_id"] for case in runner.call_args.args[1]] == ["AC-1", "AC-2"]
+    assert result["reports"]["test_report"]["passed"]
+    if missing_current:
+        assert calls.RevisionAgent.call_args.args[3]["cases"][0]["status"] == "failed"

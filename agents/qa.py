@@ -42,6 +42,8 @@ _EXTRA_FIELDS = {
     "assert_count": {"equals": int},
     "assert_text": {"equals": str},
     "assert_value": {"equals": str},
+    "assert_any_text": {"equals": str},
+    "assert_no_text": {"equals": str},
 }
 ALLOWED_OPS = frozenset(
     _OPS_WITHOUT_TEST_ID
@@ -190,11 +192,15 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages
         if test_id not in valid_test_ids:
             raise QAAgentError(f"{prefix} uses an unknown test id: {test_id!r}")
 
-        # assert_hidden, and assert_count checking for 0, confirm an element is absent -
-        # exactly how a page-restricted id is shown to not leak onto another page (for
-        # example, "admin controls are absent from the member page"). That never needs
-        # a "goto" to the id's own page first, unlike every other use of the id.
-        checks_absence = op == "assert_hidden" or (op == "assert_count" and step.get("equals") == 0)
+        # assert_hidden, assert_count checking for 0, and assert_no_text all confirm
+        # something is absent - exactly how a page-restricted id is shown to not leak
+        # onto another page (for example, "admin controls are absent from the member
+        # page"). That never needs a "goto" to the id's own page first, unlike every
+        # other use of the id (including assert_any_text, which asserts presence).
+        checks_absence = (
+            op in ("assert_hidden", "assert_no_text")
+            or (op == "assert_count" and step.get("equals") == 0)
+        )
         pages_for_id = test_id_pages.get(test_id)
         if pages_for_id and current_page is not None and current_page not in pages_for_id and not checks_absence:
             raise QAAgentError(

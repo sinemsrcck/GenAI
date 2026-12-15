@@ -253,6 +253,8 @@ _STEP_EXTRA_FIELDS: dict[str, dict[str, type]] = {
     "assert_count": {"equals": int},
     "assert_text": {"equals": str},
     "assert_value": {"equals": str},
+    "assert_any_text": {"equals": str},
+    "assert_no_text": {"equals": str},
 }
 
 
@@ -262,8 +264,8 @@ class TestStep(BaseModel):
 
     op: Literal[
         "reload", "goto", "click", "check", "uncheck", "hover", "fill", "select", "press",
-        "assert_checked", "assert_count", "assert_text", "assert_value", "assert_visible",
-        "assert_hidden", "assert_enabled", "assert_disabled",
+        "assert_checked", "assert_count", "assert_text", "assert_value", "assert_any_text",
+        "assert_no_text", "assert_visible", "assert_hidden", "assert_enabled", "assert_disabled",
     ]
     test_id: Optional[str] = None
     path: Optional[StrictStr] = None
