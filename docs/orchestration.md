@@ -177,11 +177,14 @@ from about 9 to 17 LLM calls. Actual counts depend on files, QA and retries.
 
 ## HTTP 503 backoff
 
-HTTP 503 retries wait 5, then 15, then 30 seconds. Additional configured retries
-keep the 30-second backoff. The default `LLM_MAX_RETRIES=2` uses only 5 and 15
-seconds. A longer valid `Retry-After` takes precedence up to the existing
-60-second cap. The wait and minimum request interval overlap, and the project
-deadline can stop a retry before it starts.
+HTTP 503 retry delays are 30, 45, and 60 seconds. Additional retries keep the
+60-second delay. The default `LLM_MAX_RETRIES=2` schedules 75 seconds of backoff
+before the third primary attempt, excluding request time. A longer valid
+`Retry-After` takes precedence up to the existing 60-second cap. The retry delay
+and minimum request interval overlap. If the remaining project budget cannot
+fit the next retry, the request stops with a budget error. Fallback remains
+eligible after the primary exhausts its retries, provided there is time left
+for the fallback call.
 
 ## Optional fallback provider
 
