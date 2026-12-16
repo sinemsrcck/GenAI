@@ -230,7 +230,7 @@ def _unwrap_single_object(text: str) -> str:
 
 
 _MAX_RETRY_AFTER = 60.0
-_SERVICE_UNAVAILABLE_BACKOFF = (5.0, 15.0, 30.0)
+_SERVICE_UNAVAILABLE_BACKOFF = (30.0, 45.0, 60.0)
 
 
 def _retry_after_seconds(headers, *, allow_date: bool = False) -> float | None:
