@@ -231,12 +231,13 @@ if generate_button:
                                 [file.path for file in generated_files]
                             )
 
-                    elif status == "stopped":
-                        st.warning(
-                            "Project generation stopped before completion."
-                        )
                     else:
-                        st.error("Project generation failed.")
+                        if status == "stopped":
+                            st.warning(
+                                "Project generation stopped before completion."
+                            )
+                        else:
+                            st.error("Project generation failed.")
 
                         st.markdown("#### Failure details")
                         st.json(result)
