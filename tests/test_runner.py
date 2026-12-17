@@ -18,6 +18,8 @@ from unittest import mock
 from testing.runner import ENTRY_FILE
 from testing.runner import TestRunner as PlaywrightRunner
 from testing.runner import TestRunnerError as RunnerError
+from testing import runner as runner_module
+from core import schemas
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 
@@ -532,6 +534,67 @@ class TestClosedFormBeforeDisplayAssertion(unittest.TestCase):
             {"op": "assert_value", "test_id": "edit-author-input", "equals": ""},
         ])
         self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+
+# --- JS errors in the test report: a failing case's error carries what the page
+# --- threw or logged with console.error, so Revision sees why a page broke.
+
+JS_ERROR_FILES = [
+    {"path": "index.html", "content": (
+        '<!DOCTYPE html><html><body>'
+        '<button data-testid="go-btn">Go</button><p data-testid="out"></p>'
+        '<script src="app.js"></script></body></html>')},
+    {"path": "app.js", "content": (
+        'console.log("ready");\n'
+        'console.error("store failed to load");\n'
+        'document.querySelector(\'[data-testid="go-btn"]\').addEventListener("click", () => {\n'
+        '  undefinedFunction();\n'
+        '});\n')},
+]
+
+
+class TestConsoleErrorsInReport(unittest.TestCase):
+    def run_case(self, steps, files=JS_ERROR_FILES):
+        case = {"id": "TC-1", "criterion_id": "AC-1", "description": "d", "steps": steps}
+        return runner().run(files, [case])
+
+    def test_failing_case_reports_uncaught_error_and_console_error(self):
+        report = self.run_case([
+            {"op": "click", "test_id": "go-btn"},
+            {"op": "assert_text", "test_id": "out", "equals": "done"},
+        ])
+        self.assertFalse(report["passed"])
+        logged = report["errors"][0]["console_errors"]
+        self.assertTrue(any("store failed to load" in e for e in logged), logged)
+        self.assertTrue(any("undefinedFunction" in e for e in logged), logged)
+        self.assertFalse(any("ready" in e for e in logged), logged)  # console.log is not an error
+        schemas.validate_output("test_report", report)
+
+    def test_js_error_alone_does_not_fail_a_case(self):
+        report = self.run_case([
+            {"op": "click", "test_id": "go-btn"},
+            {"op": "assert_visible", "test_id": "go-btn"},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+        self.assertEqual(report["errors"], [])
+
+    def test_no_console_errors_key_when_the_page_logged_none(self):
+        files = [{"path": "index.html", "content": '<p data-testid="out">hi</p>'}]
+        report = self.run_case([{"op": "assert_text", "test_id": "out", "equals": "bye"}], files)
+        self.assertFalse(report["passed"])
+        self.assertNotIn("console_errors", report["errors"][0])
+
+    def test_errors_are_capped_and_deduplicated(self):
+        files = [{"path": "index.html", "content": (
+            '<p data-testid="out"></p><script>'
+            'for (let i = 0; i < 20; i++) console.error("same");'
+            'for (let i = 0; i < 20; i++) console.error("err " + i + " " + "x".repeat(1000));'
+            '</script>')}]
+        report = self.run_case([{"op": "assert_text", "test_id": "out", "equals": "x"}], files)
+        logged = report["errors"][0]["console_errors"]
+        self.assertEqual(len(logged), runner_module.MAX_CONSOLE_ERRORS)
+        self.assertEqual(sum("same" in e for e in logged), 1)
+        self.assertTrue(all(len(e) <= runner_module.MAX_CONSOLE_ERROR_CHARS for e in logged))
 
 
 class TestSuiteTimeoutScalesWithCaseCount(unittest.TestCase):

@@ -12,6 +12,8 @@ from agents.revision import (
     RevisionAgentError,
     apply_updates,
     build_prompt,
+    failed_steps_text,
+    passing_tests_text,
     check_revision,
     load_prompt_template,
     revision_order,
@@ -291,6 +293,45 @@ class TestPrompt(RevisionAgentTestBase):
         llm = FakeLLM({"index.html": None, "app.js": None})
         self.run_agent(llm)
         self.assertEqual(llm.prompts[1], self.prompt)
+
+    def test_failing_steps_are_spelled_out_with_the_failed_one_marked(self):
+        report = {"passed": False, "cases": [], "errors": [{
+            "case_id": "F-2:TC-1", "criterion_id": "AC-4", "message": "step[2] (assert_text): expected '100'",
+            "paths": ["index.html"], "failed_step": 2,
+            "steps": [{"op": "click", "test_id": "start-btn"}, {"op": "click", "test_id": "submit-btn"},
+                      {"op": "assert_text", "test_id": "score", "equals": "100"}],
+        }]}
+        text = failed_steps_text(report)
+        self.assertIn("F-2:TC-1 (AC-4): step[2] (assert_text): expected '100'", text)
+        self.assertIn('step[1] {"op": "click", "test_id": "submit-btn"}\n', text)
+        self.assertTrue(text.endswith('step[2] {"equals": "100", "op": "assert_text", "test_id": "score"}  >> FAILED'))
+        self.assertEqual(text.count(">> FAILED"), 1)
+        prompt = build_prompt(self.requirements, self.architecture, self.files, report,
+                              self.review_report, path="app.js")
+        self.assertIn(text, prompt)
+
+    def test_failing_steps_without_steps_or_errors(self):
+        self.assertEqual(failed_steps_text({"passed": True, "cases": [], "errors": []}),
+                         "(no failing test steps reported)")
+        text = failed_steps_text({"errors": [{"case_id": "TC-9", "message": "browser error: x"}]})
+        self.assertEqual(text, "TC-9 (no criterion): browser error: x\n  (steps not reported)")
+
+    def test_long_step_is_shortened(self):
+        text = failed_steps_text({"errors": [{"case_id": "TC-1", "message": "m", "failed_step": 0,
+                                              "steps": [{"op": "fill", "test_id": "t", "value": "x" * 1000}]}]})
+        self.assertLess(len(text), 400)
+        self.assertIn("...  >> FAILED", text)
+
+    def test_passing_tests_are_listed_as_working_behavior(self):
+        self.assertIn("PASSING TESTS", self.prompt)
+        for case in self.test_report["cases"]:
+            line = f"- {case['id']} ({case['criterion_id']}): {case['description']}"
+            (self.assertIn if case["status"] == "passed" else self.assertNotIn)(line, self.prompt)
+        self.assertEqual(passing_tests_text({"cases": []}), "(no passing tests)")
+
+    def test_rule_against_satisfying_a_wrong_test(self):
+        self.assertIn("A failing test can itself be wrong.", self.prompt)
+        self.assertIn("answer NO CHANGE", self.prompt)
 
     def test_marker_like_text_kept_literal(self):
         self.files[2]["content"] = "// {{REVIEW_ISSUES}} {{TEST_REPORT}}"
