@@ -142,7 +142,7 @@ def _load_settings() -> _Settings:
     url, model, api_key = _load_endpoint("LLM")
 
     try:
-        timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", "30"))
+        timeout = float(os.getenv("LLM_TIMEOUT_SECONDS", "120"))
     except ValueError:
         timeout = 0
     if not 0 < timeout < TIMEOUT_MAX:

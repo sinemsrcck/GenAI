@@ -31,8 +31,10 @@ automatically load `.env`. Use `.env.example` as the list of settings and export
 them from your shell or configure them through the environment's secret settings.
 `LLM_API_URL` is the full HTTPS Chat Completions endpoint, `LLM_MODEL` is the
 provider's model identifier, and `LLM_API_KEY` supplies the Bearer credential.
-`LLM_TIMEOUT_SECONDS` is a socket timeout within the platform range, and
-`LLM_MAX_RETRIES` counts additional attempts. Set `LLM_JSON_MODE=1` for models supporting Chat Completions JSON object mode.
+`LLM_TIMEOUT_SECONDS` is a socket timeout within the platform range (default 120), and
+`LLM_MAX_RETRIES` counts additional attempts. A timed-out attempt is retried, so one stuck call can
+wait up to (1 + `LLM_MAX_RETRIES`) × `LLM_TIMEOUT_SECONDS`; that wait counts against
+`PROJECT_TIMEOUT_SECONDS`. Set `LLM_JSON_MODE=1` for models supporting Chat Completions JSON object mode.
 The default (`0`) leaves the response format unchanged. The configured endpoint receives
 both the credential and the model input, which can include project requirements
 and generated files. Use the team's trusted provider endpoint.
