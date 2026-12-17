@@ -158,6 +158,7 @@ Nested relative paths such as `css/style.css` are allowed.
 | steps[].op | one of the operations below | yes | İrem | runner |
 | steps[].test_id | non-empty str | every op except `reload` and `goto` | İrem | runner |
 | steps[].within | object `{"test_id": str, "has_text": str}`, both non-empty; `test_id` must be one of the `architecture.test_ids` values | no; any op except `reload` and `goto` | İrem | runner |
+| steps[].has_text | non-empty str (not only whitespace); `null` is the same as leaving it out | no; any op except `reload` and `goto` | İrem | runner |
 | steps[].path | str: safe relative path (see Path rules) | `goto` | İrem | runner |
 | steps[].value | str | `fill`, `select` | İrem | runner |
 | steps[].key | str | `press` | İrem | runner |
@@ -188,6 +189,8 @@ Nested relative paths such as `css/style.css` are allowed.
 Except for `assert_count`, `assert_any_text` and `assert_no_text`, element operations act on the first element with the `test_id`.
 
 Optional `within` scopes a step to a container instead of the first match on the page: the runner picks the elements with `within.test_id` whose text contains `within.has_text`, then looks for the step's `test_id` inside them. This lets a step reach one specific row or card (for example the newly added item) rather than seed data. It applies to every op except `reload` and `goto`, including `assert_count`, `assert_any_text` and `assert_no_text`. The page rule always applies to `within.test_id`: it is a presence reference, so it is never exempt, even when the step's own op is `assert_hidden`, `assert_no_text` or `assert_count` 0.
+
+Optional step-level `has_text` keeps only the elements with the step's own `test_id` whose whole text, after leading and trailing whitespace is removed, is exactly `has_text`. The match is case-sensitive, and any run of whitespace inside the text counts as one space. It is not a locator of its own: it only narrows the `test_id`. It differs from `within.has_text`, which selects a surrounding container whose text contains the value as a case-insensitive substring and then looks inside it, while `has_text` picks among the elements themselves by their exact text. Both can be used in one step: the runner first scopes to the `within` container, then applies the `has_text` filter inside it. For an operation on a single element, more than one exact match fails the step as "ambiguous". `assert_count`, `assert_any_text` and `assert_no_text` allow several matches and count or search only the elements that match `has_text`. Use `has_text` when the repeated element itself shows the distinguishing text (an answer option, a choice button, a tab); use `within` to reach an element inside a row or card.
 
 The schema checks the fields above. Types are strict: values are not converted (for example, `"1"` is not accepted as `1`). `TestStep` allows extra fields. `agents/qa.py` also requires that:
 
