@@ -1,0 +1,235 @@
+# Worklog – Sinem Sarıçiçek
+
+Rol: Developer Agent, başlangıçtaki Revision Agent, ilgili test, entegrasyon ve UI geliştirmeleri.
+Git kimliği: `sinemsrcck` (commit'ler) / `Sinem Sarıçiçek` (PR merge'leri).
+Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından veya yerel oturum kayıtlarından alınmıştır; kaynağı bulunamayan alanlar "?" ile işaretlidir.
+
+## 2026-12-18 – Tekrarlı işlemlerin önlenmesi, state ve persistence kuralları
+
+- **Sorun:** JS prompt'unda işlemden önce mevcut durumun kontrol edilmesi, tekrarlı submit/yan etkinin önlenmesi ve render başına listener birikmesi ele alınmıyordu. Örnek verinin yalnızca storage key yokken yazılacağı da belirtilmemişti. Daha önce üretilmiş bir projede (`b5dcea79…/application/store.js`) kayıtlı liste boşalınca örnek veri yeniden yazılıyordu.
+- **Yapılan:**
+  - `developer_js.txt` "Correctness" bölümüne kural eklendi: işlem öncesi durum kontrolü; istenmeyen tekrarlı submit, yan etki ve çift event handler'ın önlenmesi; bilerek tekrarlanabilen işlemlerin korunması; render tekrarında listener birikmemesi.
+  - Mevcut persistence maddesine eklendi: örnek veri yalnızca storage key yokken yazılır; kayıtlı boş koleksiyon yenilemeden sonra korunur; bozuk kayıtlı veri, geçerli kullanıcı verisinin üzerine sessizce yazılmadan güvenli şekilde ele alınır.
+  - PR #65 doğrulama kuralı ve mevcut persistence kuralları aynen korundu.
+- **Dosyalar:** `prompts/developer_js.txt`, `tests/test_developer.py`, `tests/test_developer_features.py`
+- **Commit / PR:** ? / ? (henüz oluşturulmadı; branch `sinem/state-and-fixed-data-rules`)
+- **Test:**
+  - Yeni regresyon testleri: `test_state_and_persistence_rules_only_in_the_script_prompt` (kurallar yalnızca JS prompt'unda; PR #65 ve eski persistence ifadeleri korunmuş) ve `test_fixed_data_and_state_rules_reach_every_feature` (feature modu, F-1 ve F-2).
+  - Prompt değişikliği geçici olarak geri alınınca 3 yeni test failed; değişiklikle passed.
+  - Hedefli mock testleri: 127 passed (Developer, Features, file_generation, Revision flow, `TestDeveloperIntegration`; önceki 124 + 3 yeni). `tests/test_revision.py`: 35 passed. `git diff --check` temiz.
+  - Tam suite (Sinem'in terminalinde, bu branch'te): 890 passed, 2 skipped, 14 warnings, 258.67 s.
+- **Risk / not:** JS prompt'u yaklaşık 1.000 karakter uzadı (iki iyileştirme birlikte). Uygulamaya özel kural yok; mevcut yasak kelime testi geçti.
+- **Limitation (rapor için):** Prompt kuralları davranışsal garanti vermez; henüz canlı LLM koşusuyla doğrulanmadı.
+
+## 2026-12-18 – Açıkça belirtilen sabit verilerin korunması
+
+- **Sorun:** Developer prompt'larında kullanıcının açıkça verdiği örnek kayıtların, soruların, cevap seçeneklerinin, sayıların, formüllerin ve sıralamaların aynen kullanılacağını söyleyen bir kural yoktu. Model bunları yeniden yazabilir, sırasını değiştirebilir, eleman ekleyip çıkarabilirdi.
+- **Yapılan:**
+  - `developer.txt` genel kurallarına 7. madde eklendi: REQUIREMENTS'ta açıkça belirtilen sabit veriler yeniden yazılmaz, sırası değiştirilmez, eleman eklenip çıkarılmaz (açıkça istenmedikçe).
+  - Kapsam yalnızca REQUIREMENTS'ta belirtilen verilerle sınırlandı; model uygulamanın ihtiyaç duyduğu diğer içerikleri kendisi yazmaya devam eder.
+  - Kural ortak prompt çerçevesinde olduğu için HTML, JS ve CSS'e ve her feature adımına gider.
+- **Dosyalar:** `prompts/developer.txt`, `tests/test_developer.py`, `tests/test_developer_features.py`
+- **Commit / PR:** ? / ? (henüz oluşturulmadı; branch `sinem/state-and-fixed-data-rules`)
+- **Test:**
+  - Yeni regresyon testleri: `test_fixed_data_rule_is_in_every_prompt` (üç prompt türü) ve `test_fixed_data_and_state_rules_reach_every_feature` (feature modu, F-1 ve F-2).
+  - Prompt değişikliği geçici olarak geri alınınca 3 yeni test failed; değişiklikle passed.
+  - Hedefli mock testleri 127 passed, `tests/test_revision.py` 35 passed. Tam suite (Sinem'in terminalinde): 890 passed, 2 skipped, 14 warnings, 258.67 s. Sonuçlar yukarıdaki kayıtla aynı koşulara ait.
+- **Risk / not:** HTML ve CSS prompt'ları yaklaşık 330 karakter uzadı. Kural, sıralama belirtilmemiş durumlarda modeli gereğinden katı yapabilir. Developer kullanıcının ham isteğini değil Manager çıktısını görür; Manager'ın düşürdüğü veri bu kuralla geri gelmez.
+- **Limitation (rapor için):** Prompt kuralları davranışsal garanti vermez; henüz canlı LLM koşusuyla doğrulanmadı.
+
+## 2026-12-17 – Final rapor ve sunum (Developer/Revision bölümü)
+
+- **Sorun:** Kişisel katkıların ve final demo sonuçlarının (Athena Library, StudySpace) rapor ve sunumda belgelenmesi gerekiyordu.
+- **Yapılan:**
+  - 7 sayfalık rapor ve 2 slaytlık sunum hazırlandı; kişisel katkılar ekip katkılarından ayrıldı.
+  - 2026-12-18'de son düzeltmeler: F-3 ifadesi, timeout değerlerinin ayrılması, `run()` geriye dönük uyumluluğu, "Zeynep Seray Uğur" adı.
+- **Dosyalar:** Repo dışında: `C:\GenAI_Report_Assets\Sinem_Developer_Revision_Report_FINAL.docx`, `Sinem_Developer_Revision_Slides_FINAL.pptx`.
+- **Commit / PR:** - (repoya eklenmedi)
+- **Test:** Biçimsel doğrulama (validate.py) iki dosyada geçti. Kişisel 5 test dosyası mock LLM ile: 141 passed (2026-12-17).
+- **Risk / not:** Athena ve StudySpace metrikleri `generated_projects` altındaki `final_result.json` dosyalarından alındı; yeni LLM koşusu yapılmadı.
+- **Limitation (rapor için):** F-3'teki revizyonu tetikleyen hatalar kayıtlı olmadığı için raporda anlatılmadı.
+
+## 2026-12-17 – Doğrulama kurallarının tüm formlara uygulanması
+
+- **Sorun:** Üretilen uygulamalarda gereksinimdeki doğrulama kuralları yalnızca ekleme formunda uygulanıyor, düzenleme formu ve ortak veri fonksiyonları atlanabiliyordu.
+- **Yapılan:**
+  - JS prompt'una kural eklendi: REQUIREMENTS'taki doğrulama ve iş kuralları her ekleme/düzenleme formunda ve ortak kaydetme fonksiyonlarında aynı şekilde uygulanır; yeni zorunlu alan uydurulmaz.
+  - Kuralın prompt'ta bulunduğunu kontrol eden test eklendi.
+- **Dosyalar:** `prompts/developer_js.txt`, `tests/test_developer.py`
+- **Commit / PR:** 8c01872 / #65
+- **Test:** Developer, features, file_generation, revision_flow ve `TestDeveloperIntegration` (mock LLM): 124 passed.
+- **Risk / not:** Prompt kuralı riski azaltır, garanti etmez; davranış canlı LLM ile ayrıca ölçülmedi.
+- **Limitation (rapor için):** -
+
+## 2026-12-13 – Feature bazlı ve sayfa bazlı üretim
+
+- **Sorun:** Tüm uygulamanın tek seferde üretilmesi büyük projelerde bağlamı aşıyor ve önceki özellikleri bozabiliyordu.
+- **Yapılan:**
+  - `build_plan.py`: LLM çağrısı olmadan, `criteria_coverage` ve `pages[].test_ids` üzerinden deterministik dosya seçimi ve ara/son build doğrulaması.
+  - `run(requirements, architecture, *, files=None, feature=None)`: isteğe bağlı parametreler eklendi, eski çağrı geriye dönük uyumlu kaldı; önceki dosya ve özellikleri koruma kontrolleri.
+  - Sayfaya özel test ID doğrulaması, script bağımlılıkları; truncation tek retry bütçesine bağlandı; CSS prompt'u için kompakt JS bağlamı.
+- **Dosyalar:** `agents/build_plan.py`, `agents/developer.py`, `agents/file_generation.py`, `prompts/developer.txt`, `prompts/developer_html.txt`, `tests/test_developer.py`, `tests/test_developer_features.py`, `tests/test_file_generation.py`
+- **Commit / PR:** c695e6e / #49
+- **Test:** Tam suite (yerel): 780 passed, 2 skipped, 1 failed. Hata, `tests/test_llm.py` içindeki eski retry beklentisinden kaynaklı.
+- **Risk / not:** `tests/test_llm.py` beklentisinin Ceren ile güncellenmesi gerekiyordu. Orkestrasyon entegrasyonu Ceren'in işi (PR #50).
+- **Limitation (rapor için):** PR anındaki canlı LLM ve final regresyon koşuları sonraya bırakıldı.
+
+## 2026-12-13 – Adaptif tasarım ve stylesheet tutarlılığı
+
+- **Sorun:** Üretilen arayüzler tek renk/düzene bağlıydı. Birden fazla CSS dosyasında değişken ve stil tutarsızlığı oluşabiliyordu.
+- **Yapılan:**
+  - CSS prompt'una CSS değişkenleri, WCAG kontrastı ve 320 px'ten başlayan düzen kuralları eklendi.
+  - Birden fazla stylesheet arasında tutarlılık için bağlam ve kontroller eklendi.
+- **Dosyalar:** `agents/file_generation.py`, `prompts/developer_css.txt`, `prompts/developer_html.txt`, `prompts/developer_js.txt`, `tests/test_developer.py`, `tests/test_file_generation.py`
+- **Commit / PR:** 07d632e / #37
+- **Test:** Tam suite: 571 passed, 2 skipped, 0 failed (PR açıklaması).
+- **Risk / not:** Görsel kalite prompt'a bağlı; kontrast otomatik ölçülmüyor.
+- **Limitation (rapor için):** -
+
+## 2026-12-13 – Dosya bazlı ham kod üretimi
+
+- **Sorun:** Tüm dosyaların tek JSON içinde üretilmesi kaçış hatalarına ve uzun yanıtlarda kesilmeye yol açıyordu.
+- **Yapılan:**
+  - Her dosya ayrı çağrıda, `<<<FILE path>>>` … `<<<END FILE path>>>` ayraçlarıyla ham kod olarak üretiliyor; değişmeyen dosyalar `<<<NO CHANGE path>>>` ile işaretleniyor.
+  - Developer ve Revision için ortak `file_generation.py` modülü eklendi: dosyaya özel prompt'lar, bağımlılık bağlamı, tutarlılık kontrolleri, dosya başına tek retry.
+  - Mevcut path/content sözleşmesi ve yol güvenliği korundu.
+- **Dosyalar:** `agents/developer.py`, `agents/file_generation.py`, `prompts/developer.txt`, `prompts/developer_css.txt`, `prompts/developer_html.txt`, `prompts/developer_js.txt`, `tests/file_llm.py`, `tests/test_developer.py`, `tests/test_developer_revision_flow.py`, `tests/test_file_generation.py`, `tests/test_integration.py`
+- **Commit / PR:** 49478f8 / #35
+- **Test:** Kendi testlerim 181/181 passed. Tam suite: 557 passed, 6 failed, 2 skipped (6 entegrasyon testi). Athenaeum mock üretimi: 3 çağrı, retry yok.
+- **Risk / not:** GitHub'da bir revert dalı (`revert-35-…`, commit 393265d) oluşturuldu ama main'e alınmadı. PR anında `text_mode()` ve kesik yanıt işleme bekliyordu.
+- **Limitation (rapor için):** Merge anında 6 entegrasyon testi ve canlı LLM doğrulaması tamamlanmamıştı.
+
+## 2026-12-13 – Streamlit duyarlı düzen ve pipeline son durumları
+
+- **Sorun:** Streamlit arayüzünde ajan kartlarının düzeni dar ekranlarda bozuluyordu. Pipeline bitince/hata alınca son durumlar doğru gösterilmiyordu.
+- **Yapılan:**
+  - Duyarlı ajan düzeni ve tema düzeltmeleri.
+  - Pipeline son durumlarının (tamamlandı/hata) doğru yansıtılması.
+  - Tarayıcı tabanlı düzen testleri ve UI birim testleri eklendi.
+- **Dosyalar:** `app.py`, `ui/components.py`, `ui/theme.py`, `tests/test_streamlit_layout_browser.py`, `tests/test_streamlit_ui.py`
+- **Commit / PR:** 6c502d2 / #34
+- **Test:** Yerel oturum kaydı: düzen tarayıcı testleri 13 passed; aynı testler eski UI kodunda 7 failed. Tam suite 572 passed, 2 skipped.
+- **Risk / not:** UI tabanı (Daylight UI, PR #33) Zeynep Seray Uğur'a ait; bu iş yalnızca düzeltmeleri kapsıyor.
+- **Limitation (rapor için):** -
+
+## 2026-12-08 – Canlı LLM doğrulaması (Developer + bağımsız Revision)
+
+- **Sorun:** Developer ve Revision ajanlarının gerçek LLM ile çalıştığı doğrulanmamıştı.
+- **Yapılan:**
+  - Developer canlı testleri (Todo, Tip Calculator, Word Counter): `response_format` olmadan yanıtlar geçersiz JSON veya HTTP 503 döndü. JSON mode ile üçü de ilk denemede 7/7 kabul testini geçti.
+  - Bağımsız Revision canlı testi: 1 çağrı, QA 5/5, kabul 7/7, tasarım korundu.
+- **Dosyalar:** Repo dışında: `C:\GenAI_Live_Results` (script'ler ve koşu kayıtları).
+- **Commit / PR:** - (JSON mode `core/llm.py`'ye Ceren'in PR #26'sı ile girdi)
+- **Test:** Yukarıdaki canlı sonuçlar (2026-12-07 / 2026-12-08).
+- **Risk / not:** Revision testi uçtan uca değil, bağımsız; QA ve Reviewer çıktıları fixture'dan alındı.
+- **Limitation (rapor için):** Uçtan uca canlı Revision koşusu bu kapsamda yapılmadı.
+
+## 2026-12-08 – Mobil input taşmasının giderilmesi
+
+- **Sorun:** Daylight örneğinde input alanı bazı font ortamlarında mobilde taşıyordu.
+- **Yapılan:** before/after örneklerinin CSS'ine taşmayı önleyen kural eklendi; tasarım ve test beklentileri korundu.
+- **Dosyalar:** `examples/developer/todo/after/style.css`, `examples/developer/todo/before/style.css`, `tests/test_developer_revision_flow.py`
+- **Commit / PR:** 93ddd59 / #30
+- **Test:** Tarayıcı testleri 29/29, flow testleri 11/11, taşma kontrolleri 72/72 passed (PR açıklaması).
+- **Risk / not:** -
+- **Limitation (rapor için):** -
+
+## 2026-12-07 – JSON kaçışı ve retry hata teşhisi
+
+- **Sorun:** LLM, JSON içindeki kod metinlerinde tırnakları kaçırmıyordu; retry hata mesajları teşhis için yetersizdi.
+- **Yapılan:** Prompt'a JSON kaçış kuralları eklendi; retry'da ilk hatanın ayrıntısı korunarak raporlanıyor.
+- **Dosyalar:** `agents/developer.py`, `prompts/developer.txt`, `tests/test_developer.py`
+- **Commit / PR:** 9bdfb61 / #23
+- **Test:** Yerel oturum kaydı: test_developer + revision_flow 91 passed; entegrasyon (seçili) 4 passed.
+- **Risk / not:** Kaçış sorunu prompt ile tamamen çözülemedi; kalıcı çözüm JSON mode ve dosya bazlı üretim oldu.
+- **Limitation (rapor için):** -
+
+## 2026-12-07 – Geçersiz LLM çıktısı için tek retry
+
+- **Sorun:** Geçersiz JSON veya eksik dosya içeren yanıtta Developer doğrudan hata veriyordu.
+- **Yapılan:** Hata açıklamasıyla birlikte tek seferlik onarım denemesi eklendi; güvenlik kontrolleri ve Revision döngüsü korundu.
+- **Dosyalar:** `agents/developer.py`, `tests/test_developer.py`
+- **Commit / PR:** ab3fada / #22
+- **Test:** 10 yeni regresyon testi; 112 hedefli test passed (PR açıklaması).
+- **Risk / not:** Retry ek bir LLM çağrısı ve süre maliyeti getirir.
+- **Limitation (rapor için):** -
+
+## 2026-12-07 – JSON ayrıştırma sıkılaştırması, task ID ve tek dosyalı mimari
+
+- **Sorun:** JSON çözücü çift anahtar, NaN/Infinity ve aşırı büyük sayıları kabul ediyordu. Task ID'leri ve tek dosyalı mimari desteği hatalıydı.
+- **Yapılan:**
+  - Developer ve Revision'da sıkı JSON çözümü: çift anahtar, `NaN`/`Infinity`, taşan sayılar ve aşırı iç içe yapı reddediliyor.
+  - Task ID'leri düzeltildi; tek dosyalı mimari desteklendi.
+- **Dosyalar:** `agents/developer.py`, `agents/revision.py`, `examples/developer/todo/*`, `prompts/developer.txt`, `tests/fixtures/developer/architecture.json`, `tests/test_developer.py`, `tests/test_developer_example_browser.py`, `tests/test_developer_revision_flow.py`, `tests/test_revision.py`
+- **Commit / PR:** fbb7089 / #21
+- **Test:** Yerel oturum kaydı: hedefli birim testleri 135 passed, flow 11 passed, tarayıcı testleri 29 passed. Tarayıcı testlerinde ilk koşuda 1 zamanlama hatası oldu; tekrarlarda geçti.
+- **Risk / not:** -
+- **Limitation (rapor için):** -
+
+## 2026-12-07 – Daylight kabul testi uyumluluğu ve tarayıcı testi taşınabilirliği
+
+- **Sorun:** Daylight örneklerinde `todo-text` test ID'si eksikti; dosya tabanlı tarayıcı testleri farklı ortamlarda kırılıyordu.
+- **Yapılan:** Eksik test ID eklendi; tarayıcı testleri yerel HTTP sunucusuna taşındı.
+- **Dosyalar:** `examples/developer/todo/*`, `prompts/developer.txt`, `tests/fixtures/developer/architecture.json`, `tests/test_developer_example_browser.py`, `tests/test_developer_revision_flow.py`
+- **Commit / PR:** 7802168 / #20
+- **Test:** Daylight tarayıcı testleri 26/26, Todo kabul testleri 7/7 passed. Tam suite PR #13 öncesi 506 passed, 1 skipped; sonrası 510 passed, 2 failed, 2 skipped (PR açıklaması).
+- **Risk / not:** PR #13 sonrası görülen 2 hatanın kaynağı burada belirtilmemiş: ?
+- **Limitation (rapor için):** -
+
+## 2026-12-04 – Daylight örneği ve Developer/Revision prompt tasarımı
+
+- **Sorun:** Developer/Revision örnek çıktıları ve prompt'ları tasarım açısından zayıftı.
+- **Yapılan:**
+  - Todo örneğinin before/after sürümleri Daylight temasıyla yenilendi.
+  - Developer ve Revision prompt'larına tasarım kuralları eklendi.
+  - Playwright tabanlı tarayıcı testleri (`test_developer_example_browser.py`) ve kapsamlı flow testleri eklendi.
+- **Dosyalar:** `examples/developer/todo/*`, `prompts/developer.txt`, `prompts/revision.txt`, `tests/test_developer.py`, `tests/test_developer_example_browser.py`, `tests/test_developer_revision_flow.py`, `tests/test_revision.py`
+- **Commit / PR:** 0e92f75 / #12
+- **Test:** ? (PR açıklamasında test sonucu yok)
+- **Risk / not:** -
+- **Limitation (rapor için):** -
+
+## 2026-12-04 – Test paketi import çakışmasının giderilmesi
+
+- **Sorun:** `tests` paketi import çakışması test toplama hatasına yol açıyordu.
+- **Yapılan:** Boş `tests/__init__.py` eklendi; üretim kodu ve mevcut testler değişmedi.
+- **Dosyalar:** `tests/__init__.py`
+- **Commit / PR:** 3d30165 / #11
+- **Test:** Tam suite: 401 passed, 2 skipped, 0 failed (PR açıklaması).
+- **Risk / not:** -
+- **Limitation (rapor için):** -
+
+## 2026-12-03 – Developer ve Revision entegrasyon testleri
+
+- **Sorun:** Architect → Developer → Revision zinciri ve Runner raporu → Revision akışı entegrasyon düzeyinde test edilmiyordu.
+- **Yapılan:**
+  - İki entegrasyon testi eklendi.
+  - `TestDeveloperIntegration` etkinleştirildi.
+- **Dosyalar:** `tests/test_integration.py`
+- **Commit / PR:** 0e052ab / #6
+- **Test:** Developer ve Revision testleri 131 passed; yeni entegrasyon testleri 2 passed; ortak entegrasyon testleri 6 passed (PR açıklaması).
+- **Risk / not:** Testler mock LLM ile çalışır.
+- **Limitation (rapor için):** -
+
+## 2026-12-02 – pytest yardımcı fonksiyon toplama hatası
+
+- **Sorun:** pytest, test dosyasındaki yardımcı fonksiyonu test olarak topluyordu.
+- **Yapılan:** Yardımcı fonksiyon yeniden adlandırıldı.
+- **Dosyalar:** `tests/test_developer_revision_flow.py`
+- **Commit / PR:** a7f2246 / - (PR'sız, doğrudan main geçmişinde)
+- **Test:** ?
+- **Risk / not:** -
+- **Limitation (rapor için):** -
+
+## 2026-12-01 – Developer ve Revision ajanlarının ilk sürümü
+
+- **Sorun:** Projede gereksinim ve mimariden kod üreten ve test/review raporuna göre kodu düzelten ajanlar yoktu.
+- **Yapılan:**
+  - `agents/developer.py`: LLM'den `{"files": [...]}` JSON çıktısı, dosya yolu güvenliği ve çıktı doğrulaması.
+  - `agents/revision.py`: test ve review raporlarına göre kod düzeltme.
+  - Prompt'lar, Todo before/after örneği, test fixture'ları ve birim/flow testleri eklendi.
+- **Dosyalar:** `agents/developer.py`, `agents/revision.py`, `prompts/developer.txt`, `prompts/revision.txt`, `examples/developer/todo/*`, `tests/fixtures/developer/*`, `tests/test_developer.py`, `tests/test_developer_revision_flow.py`, `tests/test_revision.py`
+- **Commit / PR:** ef3a04d / - (PR'sız, doğrudan main geçmişinde)
+- **Test:** ?
+- **Risk / not:** Revision Agent daha sonra Zeynep Seray Uğur tarafından devralındı (`agents/revision.py` commit'leri 32ba473 ve c3b3840). Sonraki Revision değişiklikleri bu worklog'un kapsamı dışında.
+- **Limitation (rapor için):** -

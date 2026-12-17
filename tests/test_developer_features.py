@@ -182,6 +182,24 @@ class TestFeatures(CatalogBase):
         self.assertIn("admin.html does not exist yet", self.prompt("admin.html"))
         self.assertIn("These data-testid values do not exist yet: nav-catalog, nav-admin.", index)
 
+    def test_fixed_data_and_state_rules_reach_every_feature(self):
+        before = self.first()
+        first_prompts = list(self.llm.prompts)
+        self.run_turn(TURN_2, {"store.js": [no_change("store.js")], "catalog.js": [no_change("catalog.js")]},
+                      files=before, feature="F-2")
+        for prompt in first_prompts + self.llm.prompts:
+            self.assertIn("Preserve explicitly specified fixed data in REQUIREMENTS", prompt)
+        for path in ("store.js", "catalog.js", "admin.js"):
+            prompt = self.prompt(path)
+            if path == "admin.js":
+                self.assertIn("admin.js does not exist yet", prompt)
+            else:
+                self.assertIn("Change only what this feature needs and keep everything else", prompt)
+            for text in ("Validate action preconditions against the current state",
+                         "Initialize sample data only when the storage key is absent",
+                         "Apply every validation and business rule in REQUIREMENTS"):
+                self.assertIn(text, prompt)
+
     def test_files_outside_the_feature_stay_identical(self):
         self.architecture["files"].append({"path": "about.html", "purpose": "About page", "depends_on": []})
         self.architecture["test_ids"]["about_text"] = "about-text"

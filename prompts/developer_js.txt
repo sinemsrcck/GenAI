@@ -3,12 +3,13 @@ Correctness:
 - Read the app state from one place and update every view that shows it after each change (lists, details, counters, empty states). Compute counters and totals from the data; do not count them separately.
 - Apply every validation and business rule in REQUIREMENTS wherever that data enters the app: in every form that adds or edits it (edit forms as well as add forms) and in the shared functions that save or change it, so that all of them accept and reject the same input. A field is required, or limited to a range or format, only when REQUIREMENTS or ARCHITECTURE say so; do not invent new requirements for other fields. Every acceptance criterion must still be met in full.
 - Trim text input before checking it. When input is rejected, show the reason in the page next to the form or in a status element, and keep what the user typed.
+- Validate action preconditions against the current state before applying mutations. Prevent unintended duplicate submissions, repeated side effects and duplicate event handlers while preserving intentionally repeatable actions. Ensure repeated rendering does not accumulate event listeners.
 
 Data integrity:
 - Keep related records consistent after every create, edit and delete. Reject an edit that contradicts existing records (for example, a total lower than the amount already in use) and say why.
 - Never delete or orphan related records silently. When a record is still referenced by others, either refuse the deletion with an explanation or name the consequence and ask for confirmation in the page.
 - Sample data follows the same rules as data entered by the user.
-- If data is saved: use the planned storage key once as a constant, save after every change, and load inside try/catch. Skip records with missing or wrong fields instead of letting one bad record break the page.
+- If data is saved: use the planned storage key once as a constant, save after every change, and load inside try/catch. Skip records with missing or wrong fields instead of letting one bad record break the page. Initialize sample data only when the storage key is absent. Preserve valid saved empty collections across reloads. Handle malformed stored data safely without silently overwriting valid user data.
 
 Interface:
 - Do not use alert(), confirm() or prompt(); show messages and confirmations in the page.

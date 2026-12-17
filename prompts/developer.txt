@@ -9,6 +9,7 @@ GENERAL RULES
 4. Follow ARCHITECTURE.design (data model, storage key, components) and together with the other files satisfy every acceptance criterion.
 5. Write complete code. Do not leave TODO comments, placeholders, stubs or "..." anywhere.
 6. Be economical: indent with 2 spaces, share repeated code, leave out dead code and comments that only restate the code. Never save space by dropping a feature, validation, accessibility or a data-testid.
+7. Preserve explicitly specified fixed data in REQUIREMENTS, including sample records, questions, answer options, names, numbers, formulas and required ordering. Do not reword, reorder, add or remove these items unless explicitly required. This applies only to data that REQUIREMENTS state; write any other content the app needs yourself.
 
 {{FEATURE_TASK}}REQUIREMENTS:
 {{REQUIREMENTS}}
