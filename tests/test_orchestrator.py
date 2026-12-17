@@ -536,6 +536,53 @@ def test_feature_order_cumulative_qa_and_final_delivery(feature_pipeline):
     assert [e["feature"] for e in events if e["event"] == "feature"] == ["F-2", "F-1"]
 
 
+def test_feature_metrics_separate_regression_on_stop(feature_pipeline, monkeypatch):
+    calls, _, _, _ = feature_pipeline
+    now = [100.0]
+    monkeypatch.setattr(orchestrator.time, "monotonic", lambda: now[0])
+    passing = calls.TestRunner.side_effect
+
+    def runner(files, cases):
+        now[0] += 2.5
+        report = passing(files, cases)
+        if len(cases) == 2:
+            report["passed"] = False
+            report["cases"][0]["status"] = "failed"
+            report["cases"][0]["message"] = "Skipped: total test suite time budget exceeded."
+        return report
+
+    calls.TestRunner.side_effect = runner
+    events = []
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    assert result["status"] == "stopped"
+    metrics = result["reports"]["feature_metrics"]
+    assert metrics == [
+        {"feature_id": "F-2", "feature_title": "Counter", "elapsed_seconds": 2.5,
+         "feature_tests": {"passed": 1, "failed": 0, "total": 1},
+         "regression_tests": {"passed": 0, "failed": 0, "total": 0}},
+        {"feature_id": "F-1", "feature_title": "Details", "elapsed_seconds": 2.5,
+         "feature_tests": {"passed": 1, "failed": 0, "total": 1},
+         "regression_tests": {"passed": 0, "failed": 1, "total": 1}},
+    ]
+    events = [event for event in events if event["event"] == "feature_metrics"]
+    assert [{key: event[key] for key in row} for event, row in zip(events, metrics, strict=True)] == metrics
+
+
+def test_feature_metrics_without_runner_report(feature_pipeline):
+    calls, _, _, _ = feature_pipeline
+    calls.DeveloperAgent.side_effect = [app(0), RuntimeError("developer failed")]
+
+    result = orchestrator.run_project(REQUEST)
+
+    assert result["status"] == "failed"
+    first, second = result["reports"]["feature_metrics"]
+    assert first["feature_tests"]["passed"] == 1
+    assert second["feature_id"] == "F-1"
+    assert second["feature_tests"] is None
+    assert second["regression_tests"] is None
+
+
 def test_feature_revision_hands_updated_files_to_next_feature(feature_pipeline):
     calls, _, _, _ = feature_pipeline
     passing = calls.TestRunner.side_effect

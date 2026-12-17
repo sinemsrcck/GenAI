@@ -259,6 +259,29 @@ def run_project(
         for key in ("test_report", "review_report", "revision_decision"):
             reports.pop(key, None)
 
+    def record_feature_metrics(scope: dict, new_cases: list | None, feature_started: float) -> None:
+        elapsed_seconds = time.monotonic() - feature_started
+        report = reports.get("test_report")
+        counts = {"feature_tests": None, "regression_tests": None}
+        if new_cases is not None and report is not None:
+            current_ids = {case["id"] for case in new_cases}
+            for key, current in (("feature_tests", True), ("regression_tests", False)):
+                cases = [case for case in report["cases"] if (case["id"] in current_ids) == current]
+                passed = sum(case["status"] == "passed" for case in cases)
+                counts[key] = {"passed": passed, "failed": len(cases) - passed, "total": len(cases)}
+
+        metrics = {
+            "feature_id": scope["id"],
+            "feature_title": scope["title"],
+            "elapsed_seconds": elapsed_seconds,
+            **counts,
+        }
+        reports.setdefault("feature_metrics", []).append(metrics)
+        tests = counts["feature_tests"]
+        summary = f"{tests['passed']}/{tests['total']} feature tests passed" if tests else "no runner report"
+        emit("Developer", "feature_metrics",
+             f"Feature {scope['id']} took {elapsed_seconds:.3f}s: {summary}.", **deepcopy(metrics))
+
     def verify(test_cases: list, *, final: bool = True, feature_build: bool = False) -> None:
         nonlocal files
         last_revision = {}  # the reports the last revision fixed, and whether it changed files
@@ -354,6 +377,7 @@ def run_project(
             test_cases = []
             for index, scope in enumerate(scopes):
                 check_time()
+                feature_started = time.monotonic()
                 feature_id = scope["id"]
                 final = index == len(scopes) - 1
                 emit("Developer", "feature", f"Developing feature {feature_id} ({index + 1}/{len(scopes)}).",
@@ -366,12 +390,16 @@ def run_project(
                     )
                     return _validate_feature_files(output, files, architecture, complete=final)
 
-                files = stage("Developer", develop_feature)
-                clear_file_reports()
-                new_cases = stage("QA", _feature_test_cases, model, requirements, architecture, files, scope)
-                test_cases = test_cases + new_cases
-                reports["test_cases"] = {"cases": list(test_cases)}
-                verify(test_cases, final=final, feature_build=True)
+                new_cases = None
+                try:
+                    files = stage("Developer", develop_feature)
+                    clear_file_reports()
+                    new_cases = stage("QA", _feature_test_cases, model, requirements, architecture, files, scope)
+                    test_cases = test_cases + new_cases
+                    reports["test_cases"] = {"cases": list(test_cases)}
+                    verify(test_cases, final=final, feature_build=True)
+                finally:
+                    record_feature_metrics(scope, new_cases, feature_started)
 
         if documentation is None:
             emit("Documentation", "skipped", "Documentation skipped. No integration was supplied.")
