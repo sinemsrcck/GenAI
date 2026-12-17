@@ -94,34 +94,36 @@ JSON answer that broke the single agent. Once the pipeline got past the Manager 
 reached the Architect ended with 7/7 tests passed. The price is cost, and on a rate-limited free tier the quota
 also runs out much faster.
 
-## 4. Case study: two-page library app
+## 4. Case study: Athena Library, a two-page app
 
-On 17 December a later version of the pipeline (Manager splits criteria into features, Developer builds one
-feature at a time) was run on a larger request: a library app with a member catalog page and a librarian admin
-page (add/edit/delete books with validation, search by title and author, borrow and
-return, navigation between pages, admin controls hidden from members, data kept after reload).
-
-The successful run produced six files with a shared data layer:
+On 17 December the final pipeline (Manager splits criteria into features and carries the requested colours and
+fonts into the requirements, Developer builds one feature at a time) was run on a larger request: Athena Library,
+with a member catalog page and a separate admin page. The run produced seven files:
 
 | File | Role |
 |---|---|
-| `index.html`, `index.js` | member catalog: search, borrow and return |
-| `admin.html`, `admin.js` | librarian admin: add form, edit dialog, delete, error messages |
-| `store.js` | shared localStorage store, loaded first by both pages |
-| `style.css` | one shared stylesheet |
+| `index.html`, `app.js` | member catalog: statistics, search, category and availability filters, borrow and return |
+| `admin.html`, `admin.js` | admin portal: one form to add and edit books, delete, success and error messages |
+| `store.js` | shared localStorage store with seed data, validation and statistics, loaded by both pages |
+| `style.css` | shared stylesheet with the requested palette (forest green, ivory, gold) and serif headings |
 | `README.md` | written by the Documentation agent |
 
-The app uses 30 `data-testid` values and loads without JavaScript errors. We tested the downloaded ZIP in headless
-Chrome with our own Playwright script, not seen by the system. The ZIP holds only the generated app, not this run's
-requirements, so we used the 13 acceptance criteria of the earlier run of the same library request: **12 of 13 met**.
-The one difference: when a book is edited, only an empty title is rejected, so an author of only spaces is saved as
-empty. The README written by the system describes validation for empty or whitespace-only titles, so this run's own
-criteria probably asked only for that check. We did not change the generated app.
+We tested the downloaded ZIP in headless Chrome with our own Playwright script, not seen by the system. The ZIP
+holds only the app and its README, not this run's requirements, so we wrote 19 checks from the features the README
+promises: **all 19 passed**, with no JavaScript errors. They cover the seed books and live statistics, every field on
+the cards, search by title and author, category and availability filters, borrow and return with statistics,
+add, edit and delete, rejection of a blank title, author or category, of a spaces-only author (add and edit) and of
+an invalid year, admin controls hidden on the member page, navigation, and data kept after a reload.
 
-An earlier run of the same request stopped before the member features were built: a generated test scoped a row to
-itself, could never pass, and used up both revisions on correct files. Generated tests let the pipeline check a
-larger app feature by feature, but a wrong test spends the revision budget, so independent acceptance tests remain
-necessary.
+An earlier run of a simpler version of the same request, also on 17 December, met 12 of 13 criteria in the same
+kind of check; its one gap was that the edit dialog accepted a spaces-only author. Athena Library rejects this case.
+Neither generated app was changed by hand.
+
+A run before that stopped before the member features were built: a generated test scoped a row to itself, could
+never pass, and the Revision agent spent both revisions on correct files. This led to two Revision changes on
+main: the JavaScript files loaded by failing pages are now revision targets too, and the loop stops early when a
+revision changed no file or left exactly the same tests failing. The Athena Library ZIP has no run logs, so it does
+not show how many revisions this run used.
 
 ## 5. Limitations
 
@@ -130,8 +132,8 @@ necessary.
   discarded and run again later; failures inside a valid run were kept. Some Manager failures may come from the API.
 - Tasks ran on different days with different members' keys, all on the same commit and settings.
 - Token counts are estimates (characters / 4) and do not include retried requests.
-- The library app was checked against the criteria of an earlier run of the same request, because the ZIP holds
-  no requirements (see section 4).
+- The Athena Library check was written from the README, because the exported ZIP holds no requirements or logs
+  (see section 4).
 - An earlier pilot on 7 December (Groq `openai/gpt-oss-120b`, older pipeline) favoured the single agent (7/9 against
   2/9). It used a different model and code version, so it is not mixed with these results.
 
