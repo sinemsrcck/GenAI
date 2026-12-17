@@ -1,0 +1,5 @@
+---
+description: Worklog kuralı
+alwaysApply: true
+---
+Repoda yaptığın her değişiklikten sonra docs/worklog/<isim>.md dosyasının en üstüne AGENTS.md'deki formatla worklog kaydı ekle. Ayrıntılar: AGENTS.md
