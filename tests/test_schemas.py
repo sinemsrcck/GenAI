@@ -191,6 +191,42 @@ def test_bad_step(step):
         validate_output("test_cases", _one_step(step))
 
 
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"op": "click", "test_id": "todo-item", "has_text": "Buy milk"},
+        {"op": "assert_count", "test_id": "todo-item", "has_text": "Buy milk", "equals": 2},
+        {"op": "click", "test_id": "delete-btn", "has_text": "Delete",
+         "within": {"test_id": "todo-item", "has_text": "Buy milk"}},
+        {"op": "click", "test_id": "todo-item", "has_text": None},
+    ],
+)
+def test_step_has_text_valid(step):
+    assert validate_output("test_cases", _one_step(step))["cases"][0]["steps"][0] == step
+
+
+def test_step_without_has_text_stays_without_it():
+    step = {"op": "click", "test_id": "todo-item"}
+    assert validate_output("test_cases", _one_step(step))["cases"][0]["steps"][0] == step
+
+
+@pytest.mark.parametrize(
+    "step, message",
+    [
+        ({"op": "click", "test_id": "todo-item", "has_text": ""}, "non-empty string"),
+        ({"op": "click", "test_id": "todo-item", "has_text": "  \n"}, "non-empty string"),
+        ({"op": "click", "test_id": "todo-item", "has_text": 5}, "non-empty string"),
+        ({"op": "click", "test_id": "todo-item", "has_text": ["x"]}, "non-empty string"),
+        ({"op": "click", "test_id": "todo-item", "has_text": "bad \ud800"}, "not valid UTF-8"),
+        ({"op": "reload", "has_text": "x"}, "does not take 'has_text'"),
+        ({"op": "goto", "path": "index.html", "has_text": "x"}, "does not take 'has_text'"),
+    ],
+)
+def test_step_has_text_invalid(step, message):
+    with pytest.raises(SchemaValidationError, match=message):
+        validate_output("test_cases", _one_step(step))
+
+
 def test_final_result_negative_revisions():
     data = {"status": "success", "files": [], "reports": {}, "logs": [], "revisions": -1}
     with pytest.raises(SchemaValidationError, match="revisions"):

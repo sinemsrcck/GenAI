@@ -97,6 +97,18 @@ class TestPrompt(QAAgentTestBase):
             self.assertIn(criterion["id"], self.prompt)
             self.assertIn(criterion["text"], self.prompt)
 
+    def test_explains_step_level_has_text(self):
+        text = " ".join(self.prompt.split())
+        for part in ('also accepts an optional step-level "has_text"',
+                     "whose whole rendered text, trimmed, is exactly",
+                     "case-sensitive",
+                     '"within" picks a *surrounding* container by text it *contains*',
+                     '"has_text" picks among the elements *themselves* by their *exact* text',
+                     "the step fails as ambiguous",
+                     '"assert_count" counts only the elements with that exact text',
+                     'use the step-level "has_text" instead'):
+            self.assertIn(part, text)
+
     def test_contains_test_ids(self):
         for name, value in self.architecture["test_ids"].items():
             self.assertIn(f"- {name}: {value}", self.prompt)
@@ -349,6 +361,46 @@ class TestStepValidation(QAAgentTestBase):
         # scope - it is only validated (and used) for ops that take a "test_id".
         cases = self.run_agent(self.replace_steps([{"op": "reload", "within": {"test_id": "x", "has_text": "y"}}]))
         self.assertEqual(cases[0]["steps"][0]["op"], "reload")
+
+    def test_has_text_accepted_on_its_own_and_with_within(self):
+        for step in ({"op": "click", "test_id": "todo-item", "has_text": "Buy milk"},
+                     {"op": "assert_count", "test_id": "todo-item", "has_text": "Buy milk", "equals": 2},
+                     {"op": "click", "test_id": "delete-btn", "has_text": "Delete",
+                      "within": {"test_id": "todo-item", "has_text": "Buy milk"}}):
+            with self.subTest(step=step):
+                cases = self.run_agent(self.replace_steps([step]))
+                self.assertEqual(cases[0]["steps"][0], step)
+
+    def test_has_text_none_is_the_same_as_leaving_it_out(self):
+        step = {"op": "click", "test_id": "todo-item", "has_text": None}
+        cases = self.run_agent(self.replace_steps([step]))
+        self.assertEqual(cases[0]["steps"][0], step)
+
+    def test_has_text_rejects_invalid_values(self):
+        for value in ("", "   ", "\t\n", 5, True, ["Buy milk"], {"text": "Buy milk"}):
+            with self.subTest(value=value):
+                self.assert_rejected(
+                    self.replace_steps([{"op": "click", "test_id": "todo-item", "has_text": value}]),
+                    "step[0].has_text must be a non-empty string",
+                )
+
+    def test_has_text_rejects_invalid_utf8(self):
+        self.assert_rejected(
+            self.replace_steps([{"op": "click", "test_id": "todo-item", "has_text": "bad \ud800"}]),
+            "step[0].has_text is not valid UTF-8 text",
+        )
+
+    def test_has_text_not_allowed_on_reload_or_goto(self):
+        for step in ({"op": "reload", "has_text": "x"}, {"op": "goto", "path": "index.html", "has_text": "x"}):
+            with self.subTest(op=step["op"]):
+                self.assert_rejected(self.replace_steps([step]), f"({step['op']}) does not take 'has_text'")
+
+    def test_self_scoping_error_points_to_has_text(self):
+        self.assert_rejected(
+            self.replace_steps([{"op": "click", "test_id": "todo-item",
+                                  "within": {"test_id": "todo-item", "has_text": "Buy milk"}}]),
+            "use the step's \"has_text\" instead",
+        )
 
     def test_all_ops_with_minimal_valid_step_accepted(self):
         for op in ALLOWED_OPS:
