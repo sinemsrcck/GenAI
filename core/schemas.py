@@ -355,6 +355,7 @@ class TestError(_Strict):
     paths: list[str] = []  # files related to the error
     steps: list[TestStep] = []  # the failing case's full steps, so Revision can see what ran
     failed_step: Optional[int] = Field(default=None, ge=0)  # index into steps of the one that failed
+    console_errors: list[str] = []  # JS errors the page logged during the case (uncaught or console.error)
 
     @field_validator("paths")
     @classmethod

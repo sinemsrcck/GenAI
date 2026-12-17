@@ -40,6 +40,10 @@ from core import budgets
 DEFAULT_ACTION_TIMEOUT_MS = budgets.DEFAULT_TEST_STEP_TIMEOUT_MS
 DEFAULT_TOTAL_TIMEOUT_SECONDS = budgets.DEFAULT_TEST_SUITE_TIMEOUT_SECONDS
 ENTRY_FILE = "index.html"
+# JS errors kept per failing case (uncaught exceptions and console.error), so Revision
+# sees why a page broke, not only which assertion failed. Capped to keep prompts short.
+MAX_CONSOLE_ERRORS = 5
+MAX_CONSOLE_ERROR_CHARS = 300
 
 _WINDOWS_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL"} | {f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10)}
 
@@ -295,6 +299,13 @@ def _run_step(page, step: dict, timeout_ms: int, base_url: str) -> None:
         raise TestRunnerError(f"Unsupported op: {op!r}")
 
 
+def _record_console_error(errors: list, text: str) -> None:
+    """Add one JS error line, trimmed, once, up to MAX_CONSOLE_ERRORS."""
+    text = " ".join(str(text).split())[:MAX_CONSOLE_ERROR_CHARS]
+    if text and text not in errors and len(errors) < MAX_CONSOLE_ERRORS:
+        errors.append(text)
+
+
 class TestRunner:
     def __init__(
         self,
@@ -336,6 +347,7 @@ class TestRunner:
             browser = getattr(p, self.browser_type).launch(headless=True)
             try:
                 for case in cases:
+                    self._console_errors = []
                     if time.monotonic() - start >= total_timeout:
                         status, message = "failed", "Skipped: total test suite time budget exceeded."
                     else:
@@ -348,11 +360,16 @@ class TestRunner:
                         "message": message,
                     })
                     if status == "failed":
-                        errors.append({
+                        error = {
                             "case_id": case["id"], "criterion_id": case["criterion_id"],
                             "message": message, "paths": _case_paths(case),
                             "steps": case["steps"], "failed_step": _failed_step_index(message),
-                        })
+                        }
+                        # Read from self, not returned by _run_case, so its (status, message)
+                        # return stays as tests/test_budgets.py expects.
+                        if self._console_errors:
+                            error["console_errors"] = list(self._console_errors)
+                        errors.append(error)
             finally:
                 browser.close()
         return {
@@ -369,6 +386,11 @@ class TestRunner:
         context.route("**/*", lambda route: route.continue_() if route.request.url.startswith(base_url)
                        else route.abort())
         page = context.new_page()
+        # Collected for the test report only: a JS error does not fail a case by itself.
+        console_errors = self._console_errors = []
+        page.on("pageerror", lambda exc: _record_console_error(console_errors, f"Uncaught {exc}"))
+        page.on("console", lambda msg: msg.type == "error"
+                and _record_console_error(console_errors, f"console.error: {msg.text}"))
         try:
             page.goto(f"{base_url}/{ENTRY_FILE}", timeout=self.action_timeout_ms)
             for i, step in enumerate(case["steps"]):

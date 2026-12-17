@@ -1,5 +1,23 @@
 # Worklog – Zeynep Seray Uğur (Reviewer, Revision, Evaluation)
 
+## 2026-12-18 – Test raporuna JS/konsol hataları
+- **Sorun:** Runner, sayfadaki yakalanmamış JS hatalarını ve `console.error` çıktısını hiç dinlemiyordu. Revision sadece "hangi assertion düştü"yü görüyor, sayfanın neden bozulduğunu (ör. `x is not defined`) göremiyordu.
+- **Yapılan:** `testing/runner.py` her case'te `pageerror` ve `console` (sadece error) olaylarını topluyor. Başarısız case'in `errors[]` kaydına `console_errors` ekleniyor (en çok 5, her biri ≤300 karakter, tekrarsız; hata yoksa alan yok). JS hatası tek başına case'i düşürmüyor. `TestError` şemasına opsiyonel `console_errors` eklendi, `docs/contracts.md` güncellendi. Revision test raporunu JSON olarak gördüğü için alan prompta kendiliğinden giriyor.
+- **Dosyalar:** testing/runner.py, core/schemas.py, docs/contracts.md, tests/test_runner.py
+- **Commit / PR:** henüz commit edilmedi (dal: deneme)
+- **Test:** tests/test_runner.py içinde 4 yeni test (değişiklik olmadan 2'si failed). Tam suite bulut kopyasında (main 8692a80 + bu değişiklik): 891 passed, 2 skipped; deneme'deki Revision değişiklikleriyle birlikte: 896 passed, 2 skipped.
+- **Risk / not:** Plana göre İrem'in işiydi; runner/şema onun alanı, PR'da İrem'e haber verilmeli. Dış istekler runner tarafından engellendiği için bunların "Failed to load resource" hataları da listeye girebilir.
+- **Limitation (rapor için):** JS hatası olan ama testleri geçen case'ler raporlanmıyor; hata sadece başarısız case'e bağlı gösteriliyor.
+
+## 2026-12-18 – Revision: hatalı test için çalışan işlevi bozma riskini azalt
+- **Sorun:** Revision, başarısız testin adımlarını sadece JSON içinde indeks olarak görüyordu ve hangi testlerin zaten geçtiğini bilmiyordu. Hatalı bir test (ör. şık seçmeden skor kontrol eden test) yüzünden çalışan kodu bozabiliyordu.
+- **Yapılan:** Prompta "FAILING TEST STEPS" bölümü eklendi: başarısız case'in adımları tek tek yazılıyor, başarısız adım ">> FAILED" ile işaretleniyor. "PASSING TESTS" bölümüyle zaten geçen davranışlar listeleniyor. İki yeni kural: geçen davranışı bozma; test gereksinimlerle çelişiyor ya da kurmadığı durumu kontrol ediyorsa uygulamayı ona göre değiştirme, başka düzeltme yoksa NO CHANGE de.
+- **Dosyalar:** agents/revision.py, prompts/revision.txt, tests/test_revision.py
+- **Commit / PR:** henüz commit edilmedi (dal: deneme)
+- **Test:** Tam test paketi bulut kopyasında: 892 passed, 2 skipped (tests/test_revision.py: 40 passed, 5 yeni test).
+- **Risk / not:** Sadece Revision prompt'u ve prompt'a giren metin değişti. Orchestrator, politika ve no_progress dokunulmadı. Gerçek LLM ile canlı koşuda denenmedi; prompt kuralının etkisi canlı koşuda görülecek.
+- **Limitation (rapor için):** Hatalı testi gerçekten düzeltmek (QA'ya geri göndermek) yapılmadı; Revision hatalı teste karşı yalnızca temkinli davranıyor.
+
 ## 2026-12-18 – Ekip worklog düzeni
 - **Sorun:** Ekip üyelerinin yaptıkları işler rapor için tek bir yerde toplanmıyordu.
 - **Yapılan:** Kişi başına `docs/worklog/<isim>.md` düzeni kuruldu. AI asistanlarının her değişiklikten sonra kendiliğinden worklog kaydı eklemesi için `AGENTS.md` yazıldı; `GEMINI.md`, `.github/copilot-instructions.md` ve `.cursor/rules/worklog.mdc` da aynı kurala yönlendiriyor.

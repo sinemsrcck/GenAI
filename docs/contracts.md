@@ -210,6 +210,7 @@ The schema checks the fields above. Types are strict: values are not converted (
 | errors[].paths | list[str] (default `[]`): files related to the error; each a safe path | no | İrem | Sinem |
 | errors[].steps | list[TestStep] (default `[]`): the failing case's full steps | no | İrem | Sinem |
 | errors[].failed_step | int \| null (≥0): index into `steps` of the one that failed, when known | no | İrem | Sinem |
+| errors[].console_errors | list[str] (default `[]`): JS errors the page logged during the failing case (uncaught exceptions, `console.error`), at most 5, each ≤300 chars; omitted when none. A JS error alone does not fail a case | no | İrem | Sinem |
 
 ## review_report: `ReviewReport`
 
