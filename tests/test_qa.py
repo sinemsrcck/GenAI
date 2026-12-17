@@ -108,6 +108,12 @@ class TestPrompt(QAAgentTestBase):
         self.assertIn("replaces that row's normal display elements in the DOM", self.prompt)
         self.assertIn("use assert_value on the edit input itself", self.prompt)
 
+    def test_prompt_tells_qa_to_use_criteria_coverage(self):
+        self.assertIn("criteria_coverage", self.prompt)
+        self.assertIn("rather than a different, similar-looking one named under another criterion", self.prompt)
+        # Zehra's point: a missing/incomplete criteria_coverage entry must not box QA in.
+        self.assertIn("criteria_coverage is a starting point, not an exhaustive list", self.prompt)
+
     def test_prompt_sent_to_llm(self):
         llm = mock.Mock(return_value=response(self.valid_cases))
         QAAgent(llm).run(self.requirements, self.architecture)
