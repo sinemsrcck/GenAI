@@ -197,6 +197,17 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages
     if op not in ALLOWED_OPS:
         raise QAAgentError(f"{prefix} uses an unknown op: {op!r}")
 
+    # Optional: picks, among the step's own test_id matches, those whose trimmed text is
+    # exactly this. None is the same as leaving it out (same rules as core/schemas.py).
+    own_text = step.get("has_text")
+    if own_text is not None:
+        if op in _OPS_WITHOUT_TEST_ID:
+            raise QAAgentError(f"{prefix} ({op}) does not take 'has_text': it only picks among the "
+                               f"elements of a step's own test_id.")
+        if not isinstance(own_text, str) or not own_text.strip():
+            raise QAAgentError(f"{prefix}.has_text must be a non-empty string.")
+        _check_utf8(own_text, f"{prefix}.has_text")
+
     if op not in _OPS_WITHOUT_TEST_ID:
         test_id = step.get("test_id")
         if not isinstance(test_id, str) or not test_id.strip():
@@ -231,7 +242,9 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages
                 raise QAAgentError(
                     f"{prefix}.within.test_id must not be the same as the step's own "
                     f"test_id ({test_id!r}): a container never contains itself. To check "
-                    f"or act on the container itself, drop 'within' and use {test_id!r} directly."
+                    f"or act on the container itself, drop 'within' and use {test_id!r} directly; "
+                    f"to pick one of several {test_id!r} elements by its own text, use the "
+                    f"step's \"has_text\" instead."
                 )
             if not isinstance(has_text, str) or not has_text.strip():
                 raise QAAgentError(f"{prefix}.within.has_text must be a non-empty string.")

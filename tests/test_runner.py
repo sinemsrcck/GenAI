@@ -555,5 +555,144 @@ class TestSuiteTimeoutScalesWithCaseCount(unittest.TestCase):
         scaled.assert_not_called()
 
 
+# --- Step-level "has_text": picks among the elements of the step's own test_id by their
+# --- exact text. Generic elements only: repeated buttons that share one test id.
+
+CHOICES_HTML = """<!DOCTYPE html>
+<html><body>
+<p data-testid="result"></p>
+<button data-testid="choice" data-v="alpha-beta">Alpha Beta</button>
+<button data-testid="choice" data-v="alpha-lower">alpha</button>
+<button data-testid="choice" data-v="alpha">Alpha</button>
+<button data-testid="choice" data-v="gamma">
+    Gamma
+</button>
+<button data-testid="choice" data-v="delta-epsilon">Delta
+   Epsilon</button>
+<button data-testid="choice" data-v="special">a+b (c)? [d] $1.00 .* ^x|y \\z</button>
+<button data-testid="choice" data-v="same-1">Same</button>
+<button data-testid="choice" data-v="same-2">Same</button>
+<button data-testid="choice" data-v="hidden" hidden>Hidden</button>
+<div data-testid="group"><h2>First</h2>
+  <button data-testid="group-choice" data-v="first-yes">Yes</button>
+  <button data-testid="group-choice" data-v="first-no">No</button></div>
+<div data-testid="group"><h2>Second</h2>
+  <button data-testid="group-choice" data-v="second-yes">Yes</button>
+  <button data-testid="group-choice" data-v="second-no">No</button></div>
+<script>
+  document.addEventListener('click', function (event) {
+    var button = event.target.closest('button');
+    if (button) document.querySelector('[data-testid=result]').textContent = button.dataset.v;
+  });
+  setTimeout(function () {
+    var late = document.createElement('button');
+    late.setAttribute('data-testid', 'choice');
+    late.dataset.v = 'late';
+    late.textContent = 'Late';
+    document.body.appendChild(late);
+  }, 600);
+</script>
+</body></html>
+"""
+
+CHOICES_FILES = [{"path": "index.html", "content": CHOICES_HTML}]
+
+
+class TestStepHasText(unittest.TestCase):
+    """Real Chromium: exact, trimmed, case-sensitive text matching on the step's own
+    elements, alone and together with "within"."""
+
+    def run_steps(self, steps):
+        case = {"id": "TC-1", "criterion_id": "AC-1", "description": "d", "steps": steps}
+        return runner().run(CHOICES_FILES, [case])
+
+    def assert_picks(self, has_text, expected, **extra):
+        report = self.run_steps([
+            {"op": "click", "test_id": "choice", "has_text": has_text, **extra},
+            {"op": "assert_text", "test_id": "result", "equals": expected},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_without_has_text_the_first_element_is_used_as_before(self):
+        report = self.run_steps([
+            {"op": "click", "test_id": "choice"},
+            {"op": "assert_text", "test_id": "result", "equals": "alpha-beta"},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_none_is_the_same_as_no_has_text(self):
+        self.assert_picks(None, "alpha-beta")
+
+    def test_exact_match_not_substring(self):
+        self.assert_picks("Alpha", "alpha")  # not "Alpha Beta", which comes first
+
+    def test_case_sensitive(self):
+        self.assert_picks("alpha", "alpha-lower")
+
+    def test_surrounding_whitespace_is_trimmed(self):
+        self.assert_picks("Gamma", "gamma")
+        self.assert_picks("  Gamma ", "gamma")
+
+    def test_inner_whitespace_runs_match_one_space(self):
+        self.assert_picks("Delta Epsilon", "delta-epsilon")
+
+    def test_regex_special_characters_are_literal(self):
+        self.assert_picks("a+b (c)? [d] $1.00 .* ^x|y \\z", "special")
+        report = self.run_steps([{"op": "assert_count", "test_id": "choice", "has_text": ".*", "equals": 0}])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_waits_for_an_element_added_later(self):
+        self.assert_picks("Late", "late")
+
+    def test_works_inside_within(self):
+        report = self.run_steps([
+            {"op": "click", "test_id": "group-choice", "has_text": "No",
+             "within": {"test_id": "group", "has_text": "Second"}},
+            {"op": "assert_text", "test_id": "result", "equals": "second-no"},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_several_exact_matches_make_a_single_element_step_fail_as_ambiguous(self):
+        for step in ({"op": "click", "test_id": "choice", "has_text": "Same"},
+                     {"op": "assert_visible", "test_id": "choice", "has_text": "Same"},
+                     {"op": "click", "test_id": "group-choice", "has_text": "Yes"}):
+            with self.subTest(step=step):
+                report = self.run_steps([step])
+                self.assertFalse(report["passed"])
+                message = report["cases"][0]["message"]
+                self.assertIn("is ambiguous: 2 elements", message)
+                self.assertTrue(message.startswith("step[0] ("), message)
+                self.assertEqual(report["errors"][0]["failed_step"], 0)
+
+    def test_collection_assertions_accept_several_matches(self):
+        report = self.run_steps([
+            {"op": "assert_count", "test_id": "choice", "has_text": "Same", "equals": 2},
+            {"op": "assert_count", "test_id": "choice", "has_text": "Alpha", "equals": 1},
+            {"op": "assert_any_text", "test_id": "choice", "has_text": "Same", "equals": "Same"},
+            {"op": "assert_no_text", "test_id": "choice", "has_text": "Alpha", "equals": "Alpha Beta"},
+            {"op": "assert_count", "test_id": "group-choice", "has_text": "Yes", "equals": 2},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_single_element_assertions_on_the_filtered_element(self):
+        report = self.run_steps([
+            {"op": "assert_text", "test_id": "choice", "has_text": "Gamma", "equals": "Gamma"},
+            {"op": "assert_visible", "test_id": "choice", "has_text": "Alpha"},
+            {"op": "assert_enabled", "test_id": "choice", "has_text": "Alpha"},
+            {"op": "assert_hidden", "test_id": "choice", "has_text": "Hidden"},
+            {"op": "assert_hidden", "test_id": "choice", "has_text": "No such text"},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_no_match_fails_the_case_not_the_suite(self):
+        missing = {"id": "TC-1", "criterion_id": "AC-1", "description": "d",
+                   "steps": [{"op": "click", "test_id": "choice", "has_text": "No such text"}]}
+        fine = {"id": "TC-2", "criterion_id": "AC-1", "description": "d",
+                "steps": [{"op": "click", "test_id": "choice", "has_text": "Alpha"}]}
+        report = runner().run(CHOICES_FILES, [missing, fine])
+        self.assertEqual([c["status"] for c in report["cases"]], ["failed", "passed"])
+        self.assertIn("step[0] (click) timed out", report["cases"][0]["message"])
+
+
 if __name__ == "__main__":
     unittest.main()

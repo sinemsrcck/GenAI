@@ -123,6 +123,28 @@ def _selector(test_id: str) -> str:
     return f'[data-testid="{test_id}"]'
 
 
+def _exact_text_pattern(text: str) -> "re.Pattern":
+    """A pattern for an element whose whole trimmed text is ``text`` (case-sensitive).
+    Every character is escaped; runs of whitespace match any run of whitespace."""
+    return re.compile(r"^\s*" + r"\s+".join(re.escape(part) for part in text.split()) + r"\s*$")
+
+
+def _check_single_text_match(locator, step: dict, timeout_ms: int) -> None:
+    """A single-element step with has_text must reach exactly one element. Waits for the
+    first match like every other step (dynamic content), then fails on several matches
+    instead of silently using the first. assert_hidden does not wait: no match passes."""
+    if step["op"] != "assert_hidden":
+        locator.first.wait_for(state="attached", timeout=timeout_ms)
+    count = locator.count()
+    if count > 1:
+        raise AssertionError(
+            f"has_text {step['has_text']!r} is ambiguous: {count} elements with test_id "
+            f"{step['test_id']!r} have exactly this text, but this step needs exactly one. "
+            "Add \"within\" to pick the surrounding container, or check several elements "
+            "with assert_count, assert_any_text or assert_no_text."
+        )
+
+
 def _case_paths(case: dict) -> list:
     """Every page a failing case touches: the entry page plus each "goto" target, in
     order, each once. Static (from the case's steps, not execution), so it is always
@@ -199,6 +221,12 @@ def _run_step(page, step: dict, timeout_ms: int, base_url: str) -> None:
         base_locator = container.locator(_selector(step["test_id"]))
     else:
         base_locator = page.locator(_selector(step["test_id"]))
+    own_text = step.get("has_text")
+    if own_text is not None:
+        # Keeps only the step's own matches whose text is exactly has_text: trimmed,
+        # case-sensitive, any run of whitespace counted as one space. Unlike "within",
+        # which picks a surrounding container, this picks among the elements themselves.
+        base_locator = base_locator.filter(has_text=_exact_text_pattern(own_text))
     if op == "assert_count":
         # Must count every match, not just the first: .first below would always
         # report 0 or 1 regardless of how many elements actually matched.
@@ -219,6 +247,8 @@ def _run_step(page, step: dict, timeout_ms: int, base_url: str) -> None:
             raise AssertionError(f"expected no element to have text {step['equals']!r}, but {actual} did")
         return
 
+    if own_text is not None:
+        _check_single_text_match(base_locator, step, timeout_ms)
     locator = base_locator.first
     if op == "click":
         locator.click(timeout=timeout_ms)

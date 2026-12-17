@@ -277,6 +277,9 @@ class TestStep(BaseModel):
     ]
     test_id: Optional[str] = None
     within: Optional[Within] = None
+    # Picks, among the step's own test_id matches, the ones whose trimmed text is exactly this
+    # (case-sensitive). None is the same as leaving it out.
+    has_text: Optional[StrictStr] = None
     path: Optional[StrictStr] = None
     value: Optional[StrictStr] = None
     key: Optional[StrictStr] = None
@@ -295,6 +298,16 @@ class TestStep(BaseModel):
             tid = data.get("test_id")
             if not isinstance(tid, str) or not tid.strip():
                 raise ValueError(f"op {op!r} requires a non-empty 'test_id'")
+        has_text = data.get("has_text")
+        if has_text is not None:
+            if op in _OPS_WITHOUT_TEST_ID:
+                raise ValueError(f"op {op!r} does not take 'has_text'")
+            if not isinstance(has_text, str) or not has_text.strip():
+                raise ValueError("'has_text' must be a non-empty string")
+            try:
+                has_text.encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError("'has_text' is not valid UTF-8 text") from None
         for field, ftype in _STEP_EXTRA_FIELDS.get(op, {}).items():
             if field not in data:
                 raise ValueError(f"op {op!r} requires the {field!r} field")
