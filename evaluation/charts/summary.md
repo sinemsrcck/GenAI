@@ -1,10 +1,10 @@
 | System | Task | Runs | Success | Tests passed | Requirements met | Time (s) | LLM calls | Tokens (est.) |
 |---|---|---|---|---|---|---|---|---|
-| Single agent | Tip calc. | 3 | 100% | 100% | 100% | 3.9 | 1.0 | 1,263 |
-| Multi agent | Tip calc. | 3 | 33% | 62% | 61% | 113.3 | 5.0 | 13,041 |
-| Single agent | To-Do | 3 | 100% | 100% | 100% | 3.9 | 1.0 | 1,119 |
-| Multi agent | To-Do | 3 | 0% | 0% | 0% | 34.4 | 2.3 | 4,527 |
-| Single agent | Word counter | 3 | 33% | 52% | 47% | 4.1 | 1.0 | 765 |
-| Multi agent | Word counter | 3 | 33% | 33% | 33% | 317.6 | 3.0 | 4,759 |
-| Single agent | All tasks | 9 | 78% | 84% | 82% | 4.0 | 1.0 | 1,049 |
-| Multi agent | All tasks | 9 | 22% | 32% | 31% | 155.1 | 3.4 | 7,443 |
+| Single agent | Tip calc. | 3 | 33% | 33% | 33% | 40.0 | 1.0 | 997 |
+| Multi agent | Tip calc. | 3 | 67% | 67% | 67% | 156.1 | 6.3 | 20,334 |
+| Single agent | To-Do | 3 | 67% | 67% | 67% | 27.0 | 1.0 | 1,293 |
+| Multi agent | To-Do | 3 | 67% | 67% | 67% | 124.4 | 6.3 | 17,678 |
+| Single agent | Word counter | 3 | 0% | 0% | 0% | 51.2 | 1.0 | 333 |
+| Multi agent | Word counter | 3 | 67% | 67% | 67% | 105.5 | 6.3 | 15,292 |
+| Single agent | All tasks | 9 | 33% | 33% | 33% | 39.4 | 1.0 | 874 |
+| Multi agent | All tasks | 9 | 67% | 67% | 67% | 128.7 | 6.3 | 17,768 |
