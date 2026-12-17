@@ -187,6 +187,45 @@ def _issues_for(review_report: dict, path: str, known: list) -> list:
 
 # --- Prompt and checks ------------------------------------------------------------------------
 
+_MAX_STEP_CHARS = 300
+
+
+def _step_text(step) -> str:
+    try:
+        text = json.dumps(step, ensure_ascii=False, sort_keys=True)
+    except (TypeError, ValueError):
+        text = repr(step)
+    return text if len(text) <= _MAX_STEP_CHARS else text[:_MAX_STEP_CHARS] + "..."
+
+
+def failed_steps_text(test_report: dict) -> str:
+    """Each failing case's steps, one per line, with the failing step marked. The same data is
+    in TEST REPORT, but as an index into a JSON list; spelled out, the model sees what ran
+    before the failure and which element and expectation the failing step used."""
+    blocks = []
+    for error in test_report.get("errors", []):
+        if not isinstance(error, dict):
+            continue
+        head = f"{error.get('case_id', '?')} ({error.get('criterion_id') or 'no criterion'}): {error.get('message', '')}"
+        steps = error.get("steps") if isinstance(error.get("steps"), list) else []
+        failed = error.get("failed_step")
+        lines = [head]
+        for i, step in enumerate(steps):
+            mark = "  >> FAILED" if i == failed else ""
+            lines.append(f"  step[{i}] {_step_text(step)}{mark}")
+        if not steps:
+            lines.append("  (steps not reported)")
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks) or "(no failing test steps reported)"
+
+
+def passing_tests_text(test_report: dict) -> str:
+    """The cases that pass now: behavior that already works and must keep working."""
+    lines = [f"- {c.get('id', '?')} ({c.get('criterion_id', '?')}): {c.get('description', '')}"
+             for c in test_report.get("cases", []) if isinstance(c, dict) and c.get("status") == "passed"]
+    return "\n".join(lines) or "(no passing tests)"
+
+
 def build_prompt(
     requirements: dict,
     architecture: dict,
@@ -217,6 +256,8 @@ def build_prompt(
         "FILE": f"=== {path} ===\n{target['content']}\n=== end of {path} ===",
         "CONTEXT": build_context(path, files, depends_on),
         "TEST_REPORT": _json(test_report, "test_report"),
+        "FAILED_STEPS": failed_steps_text(test_report),
+        "PASSING_TESTS": passing_tests_text(test_report),
         "REVIEW_ISSUES": _json(issues, "review issues") if issues else "(no review issues for this file)",
         "OUTPUT_FORMAT": output_instructions(path, allow_no_change=True),
     }

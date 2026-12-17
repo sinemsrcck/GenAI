@@ -5,6 +5,7 @@ Your task: fix the problems reported in TEST REPORT and REVIEW ISSUES that conce
 
 Rules:
 1. Analyze every failed test case and error in TEST REPORT and every issue in REVIEW ISSUES before changing anything. Problems that only need changes in other files are fixed when those files are revised: do not work around them here.
+   For each failing test, read its steps in FAILING TEST STEPS: what ran before the step marked ">> FAILED", which element (test_id) that step used and what it expected. Find the code in {{FILE_PATH}} that produces that element or value; console or error messages in TEST REPORT point to the exact place.
 2. Change only {{FILE_PATH}}. Make the smallest change that fixes each problem. Keep it consistent with OTHER FILES (ids, classes, data-testid values, linked files, function names): do not rename anything that another file uses.
 3. Keep working features, all acceptance criteria in REQUIREMENTS and the ARCHITECTURE intact.
 4. Keep the data-testid contract: every value in REQUIRED TEST IDS must stay on its matching element, written as data-testid="<value>". Add any value that is missing, including on elements created dynamically by JavaScript. Do not rename or remove existing values.
@@ -15,6 +16,8 @@ Rules:
 9. Write complete code. Do not leave TODO comments, placeholders, stubs or "..." anywhere.
 10. Do not claim that tests pass. Your changes will be verified separately by the QA agent.
 11. Keep the existing visual design: colors and palette (including CSS custom properties), typography, spacing, layout and responsive behavior (viewport meta tag and media queries). Do not change the design unless TEST REPORT or REVIEW ISSUES reports a design, layout, contrast or accessibility problem; then change only what that problem needs. Any element you add must reuse the existing styles and colors. When you fix a functional bug, keep the color palette, the card layout and any existing displays (such as counters, progress indicators or dates) unchanged in appearance and still working.
+12. Behavior checked by PASSING TESTS already works: keep it working exactly as it is.
+13. A failing test can itself be wrong. Change the app to satisfy a failing test only when REQUIREMENTS support the expected result. If the expectation contradicts REQUIREMENTS or a passing test, or the steps never set up the state they assert (for example they assert a score without choosing any answer), do not change working behavior to satisfy it. If nothing else in {{FILE_PATH}} needs fixing, answer NO CHANGE.
 
 REQUIREMENTS:
 {{REQUIREMENTS}}
@@ -33,6 +36,12 @@ OTHER FILES (current versions; some only as a list of names):
 
 TEST REPORT:
 {{TEST_REPORT}}
+
+FAILING TEST STEPS (">> FAILED" marks the step that failed):
+{{FAILED_STEPS}}
+
+PASSING TESTS (behavior that already works):
+{{PASSING_TESTS}}
 
 REVIEW ISSUES for {{FILE_PATH}} (each "paths" lists every file the issue needs changed):
 {{REVIEW_ISSUES}}
