@@ -1,6 +1,7 @@
 
 """Streamlit interface for DevCrew AI."""
 import json
+import shutil
 from pathlib import Path
 from uuid import uuid4
 
@@ -68,6 +69,12 @@ if "project_file_paths" not in st.session_state:
 
 if "project_result_path" not in st.session_state:
     st.session_state.project_result_path = None
+
+if "project_partial_zip_data" not in st.session_state:
+    st.session_state.project_partial_zip_data = None
+
+if "project_partial_file_paths" not in st.session_state:
+    st.session_state.project_partial_file_paths = []
 
 if "project_export_error" not in st.session_state:
     st.session_state.project_export_error = None
@@ -153,25 +160,8 @@ def finish_pipeline(result: dict) -> None:
     st.session_state.project_status = result["status"]
     display_agent_statuses()
 
-def persist_project_result(result: dict) -> None:
-    """Persist the final result and prepare downloadable artifacts."""
-
-    st.session_state.project_result = result
-
-    run_directory = Path("generated_projects") / uuid4().hex
-    run_directory.mkdir(parents=True, exist_ok=False)
-
-    result_path = run_directory / "final_result.json"
-
-    result_path.write_text(
-        json.dumps(result, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-    st.session_state.project_result_path = str(result_path)
-
-    if result["status"] != "success":
-        return
+def _export_application(result: dict, run_directory: Path):
+    """Write the generated files and return (ZIP bytes, file paths)."""
 
     workspace = run_directory / "application"
 
@@ -198,11 +188,52 @@ def persist_project_result(result: dict) -> None:
 
     save_files(generated_files, workspace)
 
-    st.session_state.project_zip_data = create_zip(workspace)
+    return create_zip(workspace), [file.path for file in generated_files]
 
-    st.session_state.project_file_paths = [
-        file.path for file in generated_files
-    ]
+
+def persist_project_result(result: dict) -> None:
+    """Persist the final result and prepare downloadable artifacts."""
+
+    st.session_state.project_result = result
+    st.session_state.project_partial_zip_data = None
+    st.session_state.project_partial_file_paths = []
+
+    run_directory = Path("generated_projects") / uuid4().hex
+    run_directory.mkdir(parents=True, exist_ok=False)
+
+    result_path = run_directory / "final_result.json"
+
+    result_path.write_text(
+        json.dumps(result, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    st.session_state.project_result_path = str(result_path)
+
+    if result["status"] != "success":
+        # A failed or stopped run keeps its files in separate "partial"
+        # state. Any problem here must not hide the saved final result.
+        files = result.get("files")
+
+        if isinstance(files, list) and files:
+            try:
+                zip_data, file_paths = _export_application(
+                    result, run_directory
+                )
+            except Exception:
+                shutil.rmtree(
+                    run_directory / "application", ignore_errors=True
+                )
+            else:
+                st.session_state.project_partial_zip_data = zip_data
+                st.session_state.project_partial_file_paths = file_paths
+
+        return
+
+    zip_data, file_paths = _export_application(result, run_directory)
+
+    st.session_state.project_zip_data = zip_data
+    st.session_state.project_file_paths = file_paths
 
 if generate_button:
     with results_area:
@@ -212,6 +243,8 @@ if generate_button:
             st.session_state.project_result = None
             st.session_state.project_zip_data = None
             st.session_state.project_file_paths = []
+            st.session_state.project_partial_zip_data = None
+            st.session_state.project_partial_file_paths = []
             st.session_state.project_result_path = None
             st.session_state.project_export_error = None
 
@@ -326,6 +359,30 @@ with results_area:
 
                 st.markdown("#### Failure details")
                 st.json(result)
+
+                if st.session_state.project_partial_zip_data is not None:
+                    st.warning(
+                        "Tests did not all pass; these files may be "
+                        "incomplete or broken."
+                    )
+
+                    st.download_button(
+                        label="Download partial project ZIP",
+                        data=st.session_state.project_partial_zip_data,
+                        file_name="devcrew_project_partial.zip",
+                        mime="application/zip",
+                    )
+
+                    st.write(
+                        f"Generated "
+                        f"{len(st.session_state.project_partial_file_paths)} "
+                        f"files."
+                    )
+
+                    with st.expander("Generated Files"):
+                        render_file_list(
+                            st.session_state.project_partial_file_paths
+                        )
 
             with st.expander("Execution Logs"):
                 for message in result.get("logs", []):

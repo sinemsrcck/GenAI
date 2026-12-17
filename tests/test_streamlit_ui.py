@@ -639,3 +639,178 @@ def test_export_failure_preserves_project_result():
 
         mock_run_project.assert_called_once()
         mock_create_zip.assert_called_once()
+
+
+PARTIAL_WARNING = (
+    "Tests did not all pass; these files may be incomplete or broken."
+)
+
+
+def run_projects(*results):
+    """Run the app once per result (one Generate click each), without Gemini."""
+    with (
+        patch(
+            "core.orchestrator.run_project",
+            side_effect=list(results),
+        ),
+        patch(
+            "agents.documentation.create_documentation_hook",
+            return_value=None,
+        ),
+    ):
+        at = AppTest.from_file(
+            str(APP_PATH), default_timeout=15
+        ).run()
+
+        for number in range(len(results)):
+            at.text_area[0].set_value(f"Create app {number}").run()
+            at.button[0].click().run()
+
+        return at
+
+
+def download_labels(at):
+    return {item.proto.label for item in at.get("download_button")}
+
+
+@pytest.mark.parametrize("status", ["failed", "stopped"])
+def test_unsuccessful_run_saves_partial_files(tmp_path, status):
+    """Verify files of a failed or stopped run are saved as a partial project."""
+
+    result = fake_success_result()
+    result["status"] = status
+    result["revisions"] = 0
+    result["reports"]["documentation"] = "# Partial README"
+
+    at = run_projects(result)
+
+    assert not at.exception
+
+    # A failed run shows its own error; there must be no export error.
+    assert [item.value for item in at.error] == (
+        ["Project generation failed."] if status == "failed" else []
+    )
+    assert at.session_state["project_export_error"] is None
+
+    result_path = Path(at.session_state["project_result_path"])
+    application = result_path.parent / "application"
+
+    assert json.loads(result_path.read_text(encoding="utf-8")) == result
+    assert (application / "index.html").read_text(
+        encoding="utf-8"
+    ) == "<h1>Test App</h1>"
+    assert (application / "README.md").is_file()
+
+    assert at.session_state["project_partial_zip_data"]
+    assert at.session_state["project_partial_file_paths"] == [
+        "index.html",
+        "README.md",
+    ]
+
+    # The success state stays empty.
+    assert at.session_state["project_zip_data"] is None
+    assert at.session_state["project_file_paths"] == []
+
+    assert any(item.value == PARTIAL_WARNING for item in at.warning)
+
+    labels = download_labels(at)
+    assert "Download partial project ZIP" in labels
+    assert "Download project ZIP" not in labels
+    assert "Download Final Result JSON" in labels
+    assert "Generated Files" in {item.label for item in at.get("expander")}
+
+
+def test_stopped_run_without_files_saves_only_final_result(tmp_path):
+    """Verify an empty file list leaves only final_result.json."""
+
+    stopped_result = {
+        "status": "stopped",
+        "files": [],
+        "reports": {},
+        "logs": ["Project time budget reached."],
+        "revisions": 0,
+    }
+
+    at = run_projects(stopped_result)
+
+    assert not at.exception
+    assert not at.error
+
+    result_path = Path(at.session_state["project_result_path"])
+
+    assert result_path.is_file()
+    assert [item.name for item in result_path.parent.iterdir()] == [
+        "final_result.json"
+    ]
+
+    assert at.session_state["project_partial_zip_data"] is None
+    assert at.session_state["project_partial_file_paths"] == []
+    assert at.session_state["project_zip_data"] is None
+    assert "Download partial project ZIP" not in download_labels(at)
+
+
+def test_unsafe_partial_files_do_not_crash_or_leave_files(tmp_path):
+    """Verify an unsafe path in a stopped run is contained."""
+
+    stopped_result = {
+        "status": "stopped",
+        "files": [{"path": "../evil.txt", "content": "x"}],
+        "reports": {},
+        "logs": [],
+        "revisions": 0,
+    }
+
+    at = run_projects(stopped_result)
+
+    assert not at.exception
+    assert not at.error
+    assert at.session_state["project_export_error"] is None
+
+    result_path = Path(at.session_state["project_result_path"])
+
+    assert result_path.is_file()
+    assert not (result_path.parent / "application").exists()
+    assert not (result_path.parent / "evil.txt").exists()
+
+    assert at.session_state["project_partial_zip_data"] is None
+    assert at.session_state["project_partial_file_paths"] == []
+    assert "Download partial project ZIP" not in download_labels(at)
+
+
+def test_new_run_clears_previous_partial_files(tmp_path):
+    """Verify a later successful run does not expose an older partial ZIP."""
+
+    failed_result = fake_success_result()
+    failed_result["status"] = "failed"
+    failed_result["revisions"] = 0
+
+    success_result = fake_success_result()
+    success_result["revisions"] = 0
+
+    at = run_projects(failed_result)
+
+    assert at.session_state["project_partial_zip_data"]
+
+    with (
+        patch(
+            "core.orchestrator.run_project",
+            return_value=success_result,
+        ),
+        patch(
+            "agents.documentation.create_documentation_hook",
+            return_value=None,
+        ),
+    ):
+        at.text_area[0].set_value("Create the next app").run()
+        at.button[0].click().run()
+
+    assert not at.exception
+    assert not at.error
+
+    assert at.session_state["project_zip_data"]
+    assert at.session_state["project_partial_zip_data"] is None
+    assert at.session_state["project_partial_file_paths"] == []
+
+    labels = download_labels(at)
+    assert "Download project ZIP" in labels
+    assert "Download partial project ZIP" not in labels
