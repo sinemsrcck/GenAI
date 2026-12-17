@@ -1,10 +1,20 @@
 """Tests for the DevCrew AI Streamlit interface."""
 
+import json
 import re
+from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
+APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
+
+
+@pytest.fixture(autouse=True)
+def isolate_generated_projects(tmp_path, monkeypatch):
+    """Keep generated project artifacts outside the real workspace."""
+    monkeypatch.chdir(tmp_path)
 
 def fake_success_result():
     """Return a successful project result without calling Gemini."""
@@ -45,7 +55,7 @@ def test_agent_output_panels_success():
         patch("core.workspace.save_files"),
         patch("core.export.create_zip", return_value=b"fake-zip"),
     ):
-        at = AppTest.from_file("../app.py", default_timeout=15).run()
+        at = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
 
         at.text_area[0].set_value("Create a simple test app").run()
         at.button[0].click().run()
@@ -79,7 +89,7 @@ def test_agent_output_panels_failed():
         patch("core.orchestrator.run_project", return_value=fake_result),
         patch("agents.documentation.create_documentation_hook", return_value=None),
     ):
-        at = AppTest.from_file("../app.py", default_timeout=15).run()
+        at = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
 
         at.text_area[0].set_value("Create a notes app").run()
         at.button[0].click().run()
@@ -132,7 +142,7 @@ def test_agent_output_panels_stopped():
         patch("core.orchestrator.run_project", return_value=fake_result),
         patch("agents.documentation.create_documentation_hook", return_value=None),
     ):
-        at = AppTest.from_file("../app.py", default_timeout=15).run()
+        at = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
 
         at.text_area[0].set_value("Create a test app").run()
         at.button[0].click().run()
@@ -194,7 +204,7 @@ def run_app_with_events(events, result):
         patch("core.workspace.save_files"),
         patch("core.export.create_zip", return_value=b"fake-zip"),
     ):
-        at = AppTest.from_file("../app.py", default_timeout=15).run()
+        at = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
         at.text_area[0].set_value("Create a simple test app").run()
         at.button[0].click().run()
 
@@ -221,7 +231,7 @@ def pipeline_state(at):
 
 
 def test_pipeline_before_first_run():
-    at = AppTest.from_file("../app.py", default_timeout=15).run()
+    at = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
 
     state = pipeline_state(at)
 
@@ -332,7 +342,7 @@ def test_project_timeout_from_environment(monkeypatch):
             return_value=None,
         ),
     ):
-        at = AppTest.from_file("../app.py", default_timeout=15).run()
+        at = AppTest.from_file(str(APP_PATH), default_timeout=15).run()
 
         at.text_area[0].set_value("Create a test app").run()
         at.button[0].click().run()
@@ -341,3 +351,291 @@ def test_project_timeout_from_environment(monkeypatch):
     mock_run_project.assert_called_once()
 
     assert mock_run_project.call_args.kwargs["timeout_seconds"] == 1500
+
+def test_success_results_persist_after_rerun(tmp_path):
+    """Verify results and artifacts survive Streamlit reruns."""
+
+    result = fake_success_result()
+    result["revisions"] = 0
+    result["logs"] = [
+        "Developer completed.",
+        "Project finished with status success.",
+    ]
+
+    result["reports"]["test_report"] = {
+        "passed": True,
+        "cases": [
+            {
+                "id": "TC-01",
+                "status": "passed",
+            }
+        ],
+    }
+
+    result["reports"]["feature_metrics"] = [
+        {
+            "feature_id": "F01",
+            "feature_title": "Main application",
+            "elapsed_seconds": 2.5,
+            "feature_tests": {
+                "passed": 1,
+                "failed": 0,
+                "total": 1,
+            },
+            "regression_tests": {
+                "passed": 0,
+                "failed": 0,
+                "total": 0,
+            },
+        }
+    ]
+
+    with (
+        patch(
+            "core.orchestrator.run_project",
+            return_value=result,
+        ) as mock_run_project,
+        patch(
+            "agents.documentation.create_documentation_hook",
+            return_value=None,
+        ),
+    ):
+        at = AppTest.from_file(
+            str(APP_PATH), default_timeout=15
+        ).run()
+
+        at.text_area[0].set_value("Create a test app").run()
+        at.button[0].click().run()
+
+        assert not at.exception
+        assert not at.error
+
+        assert at.session_state["project_result"] == result
+
+        zip_data = at.session_state["project_zip_data"]
+        assert zip_data
+
+        result_path = Path(
+            at.session_state["project_result_path"]
+        )
+
+        assert result_path.is_file()
+
+        saved_result = json.loads(
+            result_path.read_text(encoding="utf-8")
+        )
+
+        assert saved_result == result
+
+        expected_panels = {
+            "Manager — Requirements",
+            "Architect — Architecture",
+            "QA — Test Cases",
+            "TestRunner — Test Report",
+            "Feature Metrics",
+            "Generated Files",
+            "Execution Logs",
+            "Final Result JSON",
+        }
+
+        # Simulate a rerun, such as after a download.
+        at.run()
+
+        assert not at.exception
+        assert not at.error
+
+        labels = {
+            item.label for item in at.get("expander")
+        }
+
+        assert expected_panels.issubset(labels)
+
+        assert at.session_state["project_result"] == result
+        assert at.session_state["project_zip_data"] == zip_data
+        assert Path(
+            at.session_state["project_result_path"]
+        ) == result_path
+
+        logs_expander = next(
+            item for item in at.get("expander")
+            if item.label == "Execution Logs"
+        )
+
+        displayed_logs = [
+            item.value
+            for item in logs_expander.get("markdown")
+        ]
+
+        for message in result["logs"]:
+            assert message in displayed_logs
+
+        mock_run_project.assert_called_once()
+
+        run_directories = list(
+            (tmp_path / "generated_projects").iterdir()
+        )
+
+        assert len(run_directories) == 1
+
+def test_new_run_clears_previous_success_artifacts(tmp_path):
+    """Verify a stopped run does not expose an older project's ZIP."""
+
+    success_result = fake_success_result()
+    success_result["revisions"] = 0
+
+    stopped_result = {
+        "status": "stopped",
+        "files": [],
+        "reports": {},
+        "logs": ["Project time budget reached."],
+        "revisions": 0,
+    }
+
+    with (
+        patch(
+            "core.orchestrator.run_project",
+            side_effect=[success_result, stopped_result],
+        ) as mock_run_project,
+        patch(
+            "agents.documentation.create_documentation_hook",
+            return_value=None,
+        ),
+    ):
+        at = AppTest.from_file(
+            str(APP_PATH), default_timeout=15
+        ).run()
+
+        # First project succeeds.
+        at.text_area[0].set_value("Create the first app").run()
+        at.button[0].click().run()
+
+        assert not at.exception
+        assert not at.error
+        assert at.session_state["project_zip_data"]
+
+        first_result_path = Path(
+            at.session_state["project_result_path"]
+        )
+
+        # Second project stops.
+        at.text_area[0].set_value("Create the second app").run()
+        at.button[0].click().run()
+
+        assert not at.exception
+        assert not at.error
+
+        assert at.session_state["project_result"] == stopped_result
+        assert at.session_state["project_zip_data"] is None
+        assert at.session_state["project_file_paths"] == []
+
+        second_result_path = Path(
+            at.session_state["project_result_path"]
+        )
+
+        assert first_result_path != second_result_path
+        assert first_result_path.is_file()
+        assert second_result_path.is_file()
+
+        assert json.loads(
+            second_result_path.read_text(encoding="utf-8")
+        ) == stopped_result
+
+        # Verify the stopped result survives another rerun.
+        at.run()
+
+        assert not at.exception
+        assert not at.error
+
+        assert at.session_state["project_result"] == stopped_result
+        assert at.session_state["project_zip_data"] is None
+
+        labels = {
+            item.label for item in at.get("expander")
+        }
+
+        assert "Generated Files" not in labels
+        assert "Execution Logs" in labels
+        assert "Final Result JSON" in labels
+
+        assert mock_run_project.call_count == 2
+
+        run_directories = list(
+            (tmp_path / "generated_projects").iterdir()
+        )
+
+        assert len(run_directories) == 2
+
+def test_export_failure_preserves_project_result():
+    """Verify export failure does not discard pipeline results."""
+
+    result = fake_success_result()
+    result["revisions"] = 0
+    result["logs"] = [
+        "Project finished with status success."
+    ]
+
+    with (
+        patch(
+            "core.orchestrator.run_project",
+            return_value=result,
+        ) as mock_run_project,
+        patch(
+            "agents.documentation.create_documentation_hook",
+            return_value=None,
+        ),
+        patch(
+            "core.export.create_zip",
+            side_effect=OSError("Mock ZIP export failure"),
+        ) as mock_create_zip,
+    ):
+        at = AppTest.from_file(
+            str(APP_PATH), default_timeout=15
+        ).run()
+
+        at.text_area[0].set_value("Create a test app").run()
+        at.button[0].click().run()
+
+        assert not at.exception
+
+        assert at.session_state["project_result"] == result
+        assert at.session_state["project_zip_data"] is None
+
+        result_path = Path(
+            at.session_state["project_result_path"]
+        )
+
+        assert result_path.is_file()
+
+        assert json.loads(
+            result_path.read_text(encoding="utf-8")
+        ) == result
+
+        assert any(
+            "Mock ZIP export failure" in item.value
+            for item in at.error
+        )
+
+        # Results must remain accessible after rerun.
+        at.run()
+
+        assert not at.exception
+
+        labels = {
+            item.label for item in at.get("expander")
+        }
+
+        assert "Final Result JSON" in labels
+        assert "Execution Logs" in labels
+        assert "Manager — Requirements" in labels
+        assert "Generated Files" not in labels
+
+        assert at.session_state["project_result"] == result
+        assert at.session_state["project_zip_data"] is None
+
+        assert any(
+            "Mock ZIP export failure" in item.value
+            for item in at.error
+        )
+
+        mock_run_project.assert_called_once()
+        mock_create_zip.assert_called_once()

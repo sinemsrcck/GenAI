@@ -1,6 +1,6 @@
 
 """Streamlit interface for DevCrew AI."""
-
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -56,6 +56,21 @@ if "agent_statuses" not in st.session_state:
 
 if "project_status" not in st.session_state:
     st.session_state.project_status = None
+
+if "project_result" not in st.session_state:
+    st.session_state.project_result = None
+
+if "project_zip_data" not in st.session_state:
+    st.session_state.project_zip_data = None
+
+if "project_file_paths" not in st.session_state:
+    st.session_state.project_file_paths = []
+
+if "project_result_path" not in st.session_state:
+    st.session_state.project_result_path = None
+
+if "project_export_error" not in st.session_state:
+    st.session_state.project_export_error = None
 
 summary_container = st.empty()
 
@@ -138,12 +153,68 @@ def finish_pipeline(result: dict) -> None:
     st.session_state.project_status = result["status"]
     display_agent_statuses()
 
+def persist_project_result(result: dict) -> None:
+    """Persist the final result and prepare downloadable artifacts."""
+
+    st.session_state.project_result = result
+
+    run_directory = Path("generated_projects") / uuid4().hex
+    run_directory.mkdir(parents=True, exist_ok=False)
+
+    result_path = run_directory / "final_result.json"
+
+    result_path.write_text(
+        json.dumps(result, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+    st.session_state.project_result_path = str(result_path)
+
+    if result["status"] != "success":
+        return
+
+    workspace = run_directory / "application"
+
+    generated_files = [
+        GeneratedFile.model_validate(file)
+        for file in result["files"]
+    ]
+
+    reports = result.get("reports") or {}
+    readme_content = reports.get("documentation")
+
+    if readme_content:
+        generated_files = [
+            file for file in generated_files
+            if file.path.lower() != "readme.md"
+        ]
+
+        generated_files.append(
+            GeneratedFile(
+                path="README.md",
+                content=readme_content,
+            )
+        )
+
+    save_files(generated_files, workspace)
+
+    st.session_state.project_zip_data = create_zip(workspace)
+
+    st.session_state.project_file_paths = [
+        file.path for file in generated_files
+    ]
 
 if generate_button:
     with results_area:
         if not user_prompt.strip():
             st.warning("Please describe your application first.")
         else:
+            st.session_state.project_result = None
+            st.session_state.project_zip_data = None
+            st.session_state.project_file_paths = []
+            st.session_state.project_result_path = None
+            st.session_state.project_export_error = None
+
             st.session_state.agent_statuses = {
                 name: "pending" for name in agent_names
             }
@@ -151,7 +222,9 @@ if generate_button:
             display_agent_statuses()
 
             try:
-                with st.spinner("AI agents are generating your project..."):
+                with st.spinner(
+                    "AI agents are generating your project..."
+                ):
                     documentation_hook = create_documentation_hook(llm)
 
                     result = run_project(
@@ -164,92 +237,122 @@ if generate_button:
 
                 finish_pipeline(result)
 
-                with st.container(key="results_card"):
-                    render_card_header(
-                        "Results",
-                        "What each agent produced for your project.",
-                    )
-
-                    status = result["status"]
-
-                    reports = result.get("reports") or {}
-
-                    if "requirements" in reports:
-                        with st.expander("Manager — Requirements"):
-                            st.json(reports["requirements"])
-
-                    if "architecture" in reports:
-                        with st.expander("Architect — Architecture"):
-                            st.json(reports["architecture"])
-
-                    if "test_cases" in reports:
-                        with st.expander("QA — Test Cases"):
-                            st.json(reports["test_cases"])
-
-                    if status == "success":
-                        workspace = Path("generated_projects") / uuid4().hex
-
-                        generated_files = [
-                            GeneratedFile.model_validate(file)
-                            for file in result["files"]
-                        ]
-
-                        readme_content = result["reports"].get(
-                            "documentation"
-                        )
-
-                        if readme_content:
-                            generated_files = [
-                                file for file in generated_files
-                                if file.path.lower() != "readme.md"
-                            ]
-                            generated_files.append(
-                                GeneratedFile(
-                                    path="README.md",
-                                    content=readme_content,
-                                )
-                            )
-
-                        save_files(generated_files, workspace)
-                        zip_data = create_zip(workspace)
-
-                        st.success("Application generated successfully!")
-
-                        st.download_button(
-                            label="Download project ZIP",
-                            data=zip_data,
-                            file_name="devcrew_project.zip",
-                            mime="application/zip",
-                        )
-
-                        st.write(
-                            f"Generated {len(generated_files)} files."
-                        )
-
-                        with st.expander("Generated Files"):
-                            render_file_list(
-                                [file.path for file in generated_files]
-                            )
-
-                    else:
-                        if status == "stopped":
-                            st.warning(
-                                "Project generation stopped before completion."
-                            )
-                        else:
-                            st.error("Project generation failed.")
-
-                        st.markdown("#### Failure details")
-                        st.json(result)
-
-                        with st.expander("Execution Logs"):
-                            for message in result.get("logs", []):
-                                st.write(message)
+                persist_project_result(result)
 
             except Exception as exc:
                 if st.session_state.project_status == "running":
                     st.session_state.project_status = "failed"
                     display_agent_statuses()
-                st.error(f"An error occurred: {exc}")
+
+                st.session_state.project_export_error = (
+                    f"An error occurred: {exc}"
+                )
+
+
+# Render persisted results independently of the Generate button.
+result = st.session_state.project_result
+
+with results_area:
+    if result is not None:
+        with st.container(key="results_card"):
+            render_card_header(
+                "Results",
+                "What each agent produced for your project.",
+            )
+
+            status = result["status"]
+            reports = result.get("reports") or {}
+
+            if "requirements" in reports:
+                with st.expander("Manager — Requirements"):
+                    st.json(reports["requirements"])
+
+            if "architecture" in reports:
+                with st.expander("Architect — Architecture"):
+                    st.json(reports["architecture"])
+
+            if "test_cases" in reports:
+                with st.expander("QA — Test Cases"):
+                    st.json(reports["test_cases"])
+
+            if "test_report" in reports:
+                with st.expander("TestRunner — Test Report"):
+                    st.json(reports["test_report"])
+
+            if "review_report" in reports:
+                with st.expander("Reviewer — Review Report"):
+                    st.json(reports["review_report"])
+
+            if "feature_metrics" in reports:
+                with st.expander("Feature Metrics"):
+                    st.json(reports["feature_metrics"])
+
+            if status == "success":
+                if st.session_state.project_zip_data is not None:
+                    st.success(
+                        "Application generated successfully!"
+                    )
+
+                    st.download_button(
+                        label="Download project ZIP",
+                        data=st.session_state.project_zip_data,
+                        file_name="devcrew_project.zip",
+                        mime="application/zip",
+                    )
+
+                    st.write(
+                        f"Generated "
+                        f"{len(st.session_state.project_file_paths)} "
+                        f"files."
+                    )
+
+                    with st.expander("Generated Files"):
+                        render_file_list(
+                            st.session_state.project_file_paths
+                        )
+                else:
+                    st.warning(
+                        "Project generation succeeded, "
+                        "but project export is unavailable."
+                    )
+
+            else:
+                if status == "stopped":
+                    st.warning(
+                        "Project generation stopped before completion."
+                    )
+                else:
+                    st.error("Project generation failed.")
+
+                st.markdown("#### Failure details")
+                st.json(result)
+
+            with st.expander("Execution Logs"):
+                for message in result.get("logs", []):
+                    st.write(message)
+
+            with st.expander("Final Result JSON"):
+                st.json(result)
+
+            st.download_button(
+                label="Download Final Result JSON",
+                data=json.dumps(
+                    result,
+                    ensure_ascii=False,
+                    indent=2,
+                ).encode("utf-8"),
+                file_name="final_result.json",
+                mime="application/json",
+            )
+
+            if st.session_state.project_result_path:
+                st.caption(
+                    "Final Result JSON saved to: "
+                    f"{st.session_state.project_result_path}"
+                )
+
+    if st.session_state.project_export_error:
+        st.error(st.session_state.project_export_error)
+
 
 render_footer()
