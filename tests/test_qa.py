@@ -104,6 +104,10 @@ class TestPrompt(QAAgentTestBase):
     def test_no_placeholders_left(self):
         self.assertNotIn("{{", self.prompt)
 
+    def test_prompt_warns_about_open_edit_forms(self):
+        self.assertIn("replaces that row's normal display elements in the DOM", self.prompt)
+        self.assertIn("use assert_value on the edit input itself", self.prompt)
+
     def test_prompt_sent_to_llm(self):
         llm = mock.Mock(return_value=response(self.valid_cases))
         QAAgent(llm).run(self.requirements, self.architecture)
