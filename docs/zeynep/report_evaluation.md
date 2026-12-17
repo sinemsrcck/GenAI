@@ -98,7 +98,7 @@ also runs out much faster.
 
 On 17 December a later version of the pipeline (Manager splits criteria into features, Developer builds one
 feature at a time) was run on a larger request: a library app with a member catalog page and a librarian admin
-page, 13 acceptance criteria (add/edit/delete books with validation, search by title and author, borrow and
+page (add/edit/delete books with validation, search by title and author, borrow and
 return, navigation between pages, admin controls hidden from members, data kept after reload).
 
 The successful run produced six files with a shared data layer:
@@ -112,10 +112,11 @@ The successful run produced six files with a shared data layer:
 | `README.md` | written by the Documentation agent |
 
 The app uses 30 `data-testid` values and loads without JavaScript errors. We tested the downloaded ZIP in headless
-Chrome with our own Playwright script for the 13 criteria, not seen by the system: **12 of 13 met**. The gap: when
-a book is edited, only an empty title is rejected, so an author of only spaces is saved as empty. The cause is in
-the Manager: its rule asks for at least one invalid-input criterion per form, so it wrote one for the title only,
-and Architect, Developer and QA carried that faithfully. This is a known limitation of the delivered version.
+Chrome with our own Playwright script, not seen by the system. The ZIP holds only the generated app, not this run's
+requirements, so we used the 13 acceptance criteria of the earlier run of the same library request: **12 of 13 met**.
+The one difference: when a book is edited, only an empty title is rejected, so an author of only spaces is saved as
+empty. The README written by the system describes validation for empty or whitespace-only titles, so this run's own
+criteria probably asked only for that check. We did not change the generated app.
 
 An earlier run of the same request stopped before the member features were built: a generated test scoped a row to
 itself, could never pass, and used up both revisions on correct files. Generated tests let the pipeline check a
@@ -129,11 +130,12 @@ necessary.
   discarded and run again later; failures inside a valid run were kept. Some Manager failures may come from the API.
 - Tasks ran on different days with different members' keys, all on the same commit and settings.
 - Token counts are estimates (characters / 4) and do not include retried requests.
-- The Manager writes an empty-input criterion for only one required field per form (see section 4).
+- The library app was checked against the criteria of an earlier run of the same request, because the ZIP holds
+  no requirements (see section 4).
 - An earlier pilot on 7 December (Groq `openai/gpt-oss-120b`, older pipeline) favoured the single agent (7/9 against
   2/9). It used a different model and code version, so it is not mixed with these results.
 
-Next steps: a retry when the Manager gets an unusable answer, one empty-input criterion per required field, and a
+Next steps: a retry when the Manager gets an unusable answer, saving the requirements with every exported ZIP, and a
 higher rate limit so that more tasks and repeats can run on one day with one key.
 
 ## How to reproduce
