@@ -353,6 +353,31 @@ def test_report_paths_invalid(name, key, bad):
         validate_output(name, _report_with_paths(name, key, [bad]))
 
 
+def test_error_steps_and_failed_step_optional():
+    # Old reports (Sinem's fixture predates these fields) still validate: exclude_unset
+    # means they are simply absent, not forced to [] / null, same as criterion_id etc.
+    data = _load("developer/test_report.json")
+    result = validate_output("test_report", data)
+    assert "steps" not in result["errors"][0]
+    assert "failed_step" not in result["errors"][0]
+
+
+def test_error_steps_and_failed_step_valid():
+    data = _load("developer/test_report.json")
+    data["errors"][0]["steps"] = [{"op": "click", "test_id": "add-btn"}]
+    data["errors"][0]["failed_step"] = 0
+    result = validate_output("test_report", data)
+    assert result["errors"][0]["steps"] == [{"op": "click", "test_id": "add-btn"}]
+    assert result["errors"][0]["failed_step"] == 0
+
+
+def test_error_failed_step_rejects_negative():
+    data = _load("developer/test_report.json")
+    data["errors"][0]["failed_step"] = -1
+    with pytest.raises(SchemaValidationError, match=r"errors\.0\.failed_step"):
+        validate_output("test_report", data)
+
+
 def test_goto_valid():
     step = {"op": "goto", "path": "pages/about.html"}
     assert validate_output("test_cases", _one_step(step))["cases"][0]["steps"][0] == step

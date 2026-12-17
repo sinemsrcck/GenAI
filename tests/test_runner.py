@@ -366,6 +366,29 @@ class TestEveryOpAgainstStaticPage(unittest.TestCase):
         self.assertFalse(report["passed"])
         self.assertEqual(report["errors"][0]["paths"], ["index.html"])
 
+    def test_failing_case_reports_steps_and_failed_step_index(self):
+        # Seray's finding: Revision only ever saw the assertion message ("step[1]
+        # (assert_text): expected text 'wrong text', got '...'"), never the steps
+        # that produced it, so it had no way to tell a bad test from a bad app.
+        steps = [
+            {"op": "goto", "path": "about.html"},
+            {"op": "assert_text", "test_id": "about-text", "equals": "wrong text"},
+        ]
+        report = self.run_case(steps)
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["errors"][0]["steps"], steps)
+        self.assertEqual(report["errors"][0]["failed_step"], 1)
+
+    def test_browser_error_has_no_failed_step_index(self):
+        # A browser-level error ("browser error: ...", see
+        # test_fill_on_a_select_element_is_a_real_browser_error above) is not tied to
+        # one step's own "step[i] (...)" message, so there is no index to report.
+        steps = [{"op": "fill", "test_id": "category", "value": "nonfiction"}]
+        report = self.run_case(steps)
+        self.assertFalse(report["passed"])
+        self.assertIsNone(report["errors"][0]["failed_step"])
+        self.assertEqual(report["errors"][0]["steps"], steps)
+
 
 # --- "within": the same seed-data bug as assert_any_text/assert_no_text, but for
 # --- actions (click, fill, ...), which still always hit the *first* test_id match.

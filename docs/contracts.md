@@ -203,6 +203,8 @@ The schema checks the fields above. Types are strict: values are not converted (
 | errors[].message | str | yes | İrem | Sinem |
 | errors[].criterion_id / file / location / type | str \| null | no | İrem | Sinem |
 | errors[].paths | list[str] (default `[]`): files related to the error; each a safe path | no | İrem | Sinem |
+| errors[].steps | list[TestStep] (default `[]`): the failing case's full steps | no | İrem | Sinem |
+| errors[].failed_step | int \| null (≥0): index into `steps` of the one that failed, when known | no | İrem | Sinem |
 
 ## review_report: `ReviewReport`
 
