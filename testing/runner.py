@@ -135,6 +135,21 @@ def _case_paths(case: dict) -> list:
     return paths
 
 
+_STEP_INDEX_RE = re.compile(r"^step\[(\d+)\]")
+
+
+def _failed_step_index(message: str) -> Optional[int]:
+    """The index parsed back out of a failing case's message (see _run_case's
+    "step[{i}] (...)" prefix), or None for a message with no step of its own (a
+    suite-level timeout, or a browser-level error not tied to one assertion).
+    Parsed rather than returned directly by _run_case, which keeps _run_case's
+    (status, message) return unchanged - tests/test_budgets.py monkeypatches it with
+    a fake that only returns that 2-tuple.
+    """
+    match = _STEP_INDEX_RE.match(message)
+    return int(match.group(1)) if match else None
+
+
 def _wait_for_count(locator, expected: int, timeout_ms: int) -> int:
     """locator.count() does not auto-wait/retry, so poll it until it matches or times out."""
     deadline = time.monotonic() + timeout_ms / 1000
@@ -306,6 +321,7 @@ class TestRunner:
                         errors.append({
                             "case_id": case["id"], "criterion_id": case["criterion_id"],
                             "message": message, "paths": _case_paths(case),
+                            "steps": case["steps"], "failed_step": _failed_step_index(message),
                         })
             finally:
                 browser.close()

@@ -340,6 +340,8 @@ class TestError(_Strict):
     location: Optional[str] = None
     type: Optional[str] = None
     paths: list[str] = []  # files related to the error
+    steps: list[TestStep] = []  # the failing case's full steps, so Revision can see what ran
+    failed_step: Optional[int] = None  # index into steps of the one that failed, when known
 
     @field_validator("paths")
     @classmethod
