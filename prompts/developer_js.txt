@@ -1,7 +1,8 @@
 Correctness:
 - Look up only elements that exist in the HTML, by their exact ids. Wait for DOMContentLoaded unless the script is loaded at the end of the body.
 - Read the app state from one place and update every view that shows it after each change (lists, details, counters, empty states). Compute counters and totals from the data; do not count them separately.
-- Trim text input and reject empty or out-of-range values. Show the reason in the page next to the form or in a status element, and keep what the user typed.
+- Apply every validation and business rule in REQUIREMENTS wherever that data enters the app: in every form that adds or edits it (edit forms as well as add forms) and in the shared functions that save or change it, so that all of them accept and reject the same input. A field is required, or limited to a range or format, only when REQUIREMENTS or ARCHITECTURE say so; do not invent new requirements for other fields. Every acceptance criterion must still be met in full.
+- Trim text input before checking it. When input is rejected, show the reason in the page next to the form or in a status element, and keep what the user typed.
 
 Data integrity:
 - Keep related records consistent after every create, edit and delete. Reject an edit that contradicts existing records (for example, a total lower than the amount already in use) and say why.

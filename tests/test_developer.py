@@ -205,6 +205,13 @@ class TestPrompt(DeveloperAgentTestBase):
                      "show exactly the parts that belong to it", "one bad record break the page",
                      "Do not use alert(), confirm() or prompt()", "keep Tab inside it"):
             self.assertIn(text, self.js)
+        for text in ("Apply every validation and business rule in REQUIREMENTS wherever that data enters the app",
+                     "edit forms as well as add forms", "in the shared functions that save or change it",
+                     "only when REQUIREMENTS or ARCHITECTURE say so; do not invent new requirements",
+                     "Every acceptance criterion must still be met in full", "Trim text input before checking it"):
+            self.assertIn(text, self.js)
+        for prompt in (self.html, self.css):
+            self.assertNotIn("Apply every validation and business rule", prompt)
         for text in ("no two blocks may touch by accident", "larger than its container on a 320px screen"):
             self.assertIn(text, self.css)
         self.assertIn("<select> for a choice from a list", self.html)
