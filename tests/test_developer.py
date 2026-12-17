@@ -219,6 +219,31 @@ class TestPrompt(DeveloperAgentTestBase):
         for word in ("library", "book", "borrow", "athenaeum"):  # general rules only
             self.assertNotIn(word, rules.replace("frameworks, libraries", ""))
 
+    def test_fixed_data_rule_is_in_every_prompt(self):
+        for prompt in self.llm.prompts:
+            for text in ("Preserve explicitly specified fixed data in REQUIREMENTS",
+                         "questions, answer options, names, numbers, formulas and required ordering",
+                         "Do not reword, reorder, add or remove these items unless explicitly required",
+                         "write any other content the app needs yourself"):
+                self.assertIn(text, prompt)
+
+    def test_state_and_persistence_rules_only_in_the_script_prompt(self):
+        rules = ("Validate action preconditions against the current state before applying mutations",
+                 "Prevent unintended duplicate submissions, repeated side effects and duplicate event handlers",
+                 "while preserving intentionally repeatable actions",
+                 "Ensure repeated rendering does not accumulate event listeners",
+                 "Initialize sample data only when the storage key is absent",
+                 "Preserve valid saved empty collections across reloads",
+                 "without silently overwriting valid user data")
+        for text in rules:
+            self.assertIn(text, self.js)
+            for prompt in (self.html, self.css):
+                self.assertNotIn(text, prompt)
+        # The earlier validation and persistence rules are still there.
+        for text in ("Apply every validation and business rule in REQUIREMENTS", "load inside try/catch",
+                     "one bad record break the page", "use the planned storage key once as a constant"):
+            self.assertIn(text, self.js)
+
     def test_design_rules_kept(self):
         for text in (":focus-visible", "prefers-reduced-motion", "4.5:1", "at least 3:1", "Never show a state by color alone",
                      "320px", "No horizontal scrolling", "custom properties in :root", "Load no external resource"):
