@@ -222,6 +222,17 @@ def _validate_step(step, index: int, case_id, valid_test_ids: set, test_id_pages
             if not isinstance(within_id, str) or not within_id.strip():
                 raise QAAgentError(f"{prefix}.within.test_id must be a non-empty string.")
             _check_utf8(within_id, f"{prefix}.within.test_id")
+            if within_id == test_id:
+                # Playwright's container.locator(selector) only searches *descendants*
+                # of the container, never the container element itself. Scoping a
+                # test_id to a container with the same test_id therefore always looks
+                # for a nested copy that is not there, and the step times out waiting
+                # for an element that can never match (the real bug behind this check).
+                raise QAAgentError(
+                    f"{prefix}.within.test_id must not be the same as the step's own "
+                    f"test_id ({test_id!r}): a container never contains itself. To check "
+                    f"or act on the container itself, drop 'within' and use {test_id!r} directly."
+                )
             if not isinstance(has_text, str) or not has_text.strip():
                 raise QAAgentError(f"{prefix}.within.has_text must be a non-empty string.")
             _check_utf8(has_text, f"{prefix}.within.has_text")
