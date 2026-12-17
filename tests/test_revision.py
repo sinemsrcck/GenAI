@@ -227,9 +227,17 @@ class TestTargets(RevisionAgentTestBase):
             return {"passed": False, "cases": [], "errors": [dict({"case_id": "TC-1", "message": "x"}, **error)]}
         everything = ["index.html", "app.js", "style.css"]
         self.assertEqual(self.targets([], report(file="app.js")), ["app.js"])
-        self.assertEqual(self.targets([], report(paths=["index.html"])), ["index.html"])
+        # A failing page brings its scripts: the behavior a browser test checks is in JavaScript.
+        self.assertEqual(self.targets([], report(paths=["index.html"])), ["index.html", "app.js"])
         self.assertEqual(self.targets([], report()), everything)
         self.assertEqual(self.targets([], {"passed": False, "cases": [], "errors": []}), everything)
+
+    def test_failing_page_scripts_are_targets_but_not_for_review_issues(self):
+        report = {"passed": False, "cases": [], "errors": [{"case_id": "TC-1", "message": "x",
+                                                           "paths": ["index.html"]}]}
+        self.assertEqual(self.targets([], report), ["index.html", "app.js"])
+        # A review issue names exactly the files to change: no scripts are added for it.
+        self.assertEqual(self.targets([{"id": "RV-1", "paths": ["index.html"]}]), ["index.html"])
 
     def test_order_uses_architect_depends_on(self):
         arch = {"files": [{"path": "a.js", "depends_on": ["b.js"]}, {"path": "b.js"},

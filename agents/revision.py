@@ -7,7 +7,8 @@ One revision pass, file by file, with the same raw-code mechanism as the Develop
 
 - ``revision_targets`` picks the files to regenerate: the ``paths`` of every review issue
   (``file`` for older issues without ``paths``) and the ``paths`` / ``file`` of every test
-  error. If any problem cannot be tied to a file (a general review issue with ``paths: []``,
+  error, plus the scripts that a failing test's pages load (the browser test names only the
+  pages, but their behavior is in JavaScript). If any problem cannot be tied to a file (a general review issue with ``paths: []``,
   a failed test without a file), every file is revised;
 - the targets are revised one LLM call each, in the Developer's generation order (HTML, then
   JavaScript, then CSS; Architect ``depends_on`` within a type). Each prompt has the full text of
@@ -37,6 +38,8 @@ from agents.file_generation import (
     generation_order,
     id_lookup_findings,
     link_findings,
+    loaded_files,
+    normalize_path,
     output_instructions,
     test_id_status,
 )
@@ -150,7 +153,25 @@ def revision_targets(files: list, test_report: dict, review_report: dict,
         if not named:
             unlocalized = True
         targets.update(named)
+    for error in errors:
+        targets.update(_page_scripts(files, _issue_paths(error) or []))
     return revision_order(known if unlocalized else [p for p in known if p in targets], architecture)
+
+
+def _page_scripts(files: list, paths: list) -> list:
+    """Scripts that the HTML pages in ``paths`` load. A failed browser test names only the
+    pages it visited, but the behavior it checks usually lives in their JavaScript."""
+    by_path = {normalize_path(f["path"]): f for f in files}
+    scripts = []
+    for path in paths:
+        page = by_path.get(normalize_path(path))
+        if page is None or file_kind(page["path"]) != "html":
+            continue
+        for loaded in loaded_files(page["path"], page["content"]):
+            entry = by_path.get(loaded)
+            if entry is not None and file_kind(entry["path"]) == "js":
+                scripts.append(entry["path"])
+    return scripts
 
 
 def _issues_for(review_report: dict, path: str, known: list) -> list:

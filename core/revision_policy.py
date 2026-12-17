@@ -6,7 +6,10 @@ tests or generate code; it only decides whether another revision pass is
 worthwhile, enforcing two safety limits so the test/fix loop cannot run forever:
 
 - at most ``max_revisions`` retries,
-- at most ``timeout_seconds`` of wall-clock time since the loop started.
+- at most ``timeout_seconds`` of wall-clock time since the loop started,
+- no retry after a revision that made no progress: it changed no file, or the tests fail
+  exactly as before it (same cases, same messages) while the review was approved both times. Another
+  pass would get the same inputs again; the failure is often in the test itself.
 
 The input/output data shapes used here are temporary, not the final shared schema.
 """
@@ -61,6 +64,35 @@ def _validate_non_negative_int(value, field: str) -> None:
         raise RevisionPolicyError(f"{field} must be a non-negative integer.")
 
 
+def _failures(test_report: dict) -> set:
+    return {(c["id"], c.get("message", "")) for c in test_report["cases"] if c["status"] == "failed"}
+
+
+def no_progress_reason(
+    test_report: dict,
+    review_report: dict,
+    *,
+    previous_test_report: Optional[dict] = None,
+    previous_review_report: Optional[dict] = None,
+    last_revision_changed: Optional[bool] = None,
+) -> Optional[str]:
+    """Why the last revision made no progress, or None. The ``previous_*`` reports are the
+    ones the last revision was asked to fix, ``last_revision_changed`` whether it changed any
+    file; None means there was no revision yet (or the caller does not track it)."""
+    if test_report["passed"] and review_report["approved"]:
+        return None
+    if last_revision_changed is False:
+        return "Stopping: the last revision changed no file."
+    if previous_test_report is not None and previous_review_report is not None:
+        _validate_test_report(previous_test_report)
+        _validate_review_report(previous_review_report)
+        failures = _failures(test_report)
+        reviews_approved = review_report["approved"] and previous_review_report["approved"]
+        if reviews_approved and failures and failures == _failures(previous_test_report):
+            return "Stopping: the last revision did not change the failing tests (same cases, same messages)."
+    return None
+
+
 def decide_revision(
     test_report: dict,
     review_report: dict,
@@ -69,8 +101,14 @@ def decide_revision(
     max_revisions: int = DEFAULT_MAX_REVISIONS,
     elapsed_seconds: float = 0.0,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    previous_test_report: Optional[dict] = None,
+    previous_review_report: Optional[dict] = None,
+    last_revision_changed: Optional[bool] = None,
 ) -> dict:
-    """Decide whether to retry. Pure function; does not track state across calls."""
+    """Decide whether to retry. Pure function; does not track state across calls.
+
+    ``previous_test_report``, ``previous_review_report`` and ``last_revision_changed`` are optional: pass them after a
+    revision so that a pass without progress is not repeated."""
     _validate_test_report(test_report)
     _validate_review_report(review_report)
     _validate_non_negative_int(revision_count, "revision_count")
@@ -94,6 +132,12 @@ def decide_revision(
             "retry": False,
             "reason": f"Stopping: reached the maximum of {max_revisions} revision(s).",
         }
+
+    stuck = no_progress_reason(test_report, review_report, previous_test_report=previous_test_report,
+                               previous_review_report=previous_review_report,
+                               last_revision_changed=last_revision_changed)
+    if stuck:
+        return {"retry": False, "reason": stuck}
 
     reasons = []
     failing = [c["id"] for c in test_report["cases"] if c["status"] == "failed"]
@@ -132,7 +176,10 @@ class RevisionPolicy:
         self._start = self._clock()
         self.revision_count = 0
 
-    def decide(self, test_report: dict, review_report: dict) -> dict:
+    def decide(self, test_report: dict, review_report: dict, *,
+               previous_test_report: Optional[dict] = None,
+               previous_review_report: Optional[dict] = None,
+               last_revision_changed: Optional[bool] = None) -> dict:
         if self._start is None:
             self.start()
         elapsed = self._clock() - self._start
@@ -143,6 +190,9 @@ class RevisionPolicy:
             max_revisions=self.max_revisions,
             elapsed_seconds=elapsed,
             timeout_seconds=self.timeout_seconds,
+            previous_test_report=previous_test_report,
+            previous_review_report=previous_review_report,
+            last_revision_changed=last_revision_changed,
         )
         if decision["retry"]:
             self.revision_count += 1

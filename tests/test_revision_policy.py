@@ -4,6 +4,7 @@ from pathlib import Path
 
 from core.revision_policy import (
     DEFAULT_MAX_REVISIONS,
+    no_progress_reason,
     DEFAULT_TIMEOUT_SECONDS,
     RevisionPolicy,
     RevisionPolicyError,
@@ -187,6 +188,64 @@ class TestRevisionPolicyStateful(RevisionPolicyTestBase):
         with self.assertRaises(RevisionPolicyError):
             RevisionPolicy(timeout_seconds=-1)
 
+
+
+
+class TestNoProgress(RevisionPolicyTestBase):
+    def decide(self, tests, review, **last):
+        return decide_revision(tests, review, 1, max_revisions=5, **last)
+
+    def test_same_failures_with_approved_reviews_stop(self):
+        decision = self.decide(self.failing_tests, self.approved_review,
+                               previous_test_report=self.failing_tests,
+                               previous_review_report=self.approved_review, last_revision_changed=True)
+        self.assertFalse(decision["retry"])
+        self.assertIn("did not change the failing tests", decision["reason"])
+
+    def test_changed_message_is_progress(self):
+        previous = json.loads(json.dumps(self.failing_tests))
+        for case in previous["cases"]:
+            if case["status"] == "failed":
+                case["message"] = "an earlier, different failure"
+        decision = self.decide(self.failing_tests, self.approved_review, previous_test_report=previous,
+                               previous_review_report=self.approved_review, last_revision_changed=True)
+        self.assertTrue(decision["retry"])
+
+    def test_review_fixed_counts_as_progress(self):
+        decision = self.decide(self.failing_tests, self.approved_review,
+                               previous_test_report=self.failing_tests,
+                               previous_review_report=self.rejected_review, last_revision_changed=True)
+        self.assertTrue(decision["retry"])
+
+    def test_revision_without_changes_stops(self):
+        decision = self.decide(self.failing_tests, self.rejected_review, last_revision_changed=False)
+        self.assertFalse(decision["retry"])
+        self.assertIn("changed no file", decision["reason"])
+
+    def test_success_is_not_a_stall(self):
+        self.assertIsNone(no_progress_reason(self.passing_tests, self.approved_review,
+                                             previous_test_report=self.passing_tests,
+                                             previous_review_report=self.approved_review,
+                                             last_revision_changed=False))
+        decision = self.decide(self.passing_tests, self.approved_review, last_revision_changed=False)
+        self.assertEqual(decision["reason"], "All tests passed and the review was approved.")
+
+    def test_limits_come_first(self):
+        decision = decide_revision(self.failing_tests, self.approved_review, 2, max_revisions=2,
+                                   last_revision_changed=False)
+        self.assertIn("maximum", decision["reason"])
+
+    def test_without_history_nothing_changes(self):
+        self.assertTrue(self.decide(self.failing_tests, self.approved_review)["retry"])
+
+    def test_stateful_policy_passes_history(self):
+        policy = RevisionPolicy(max_revisions=5, clock=lambda: 0.0)
+        self.assertTrue(policy.decide(self.failing_tests, self.approved_review)["retry"])
+        decision = policy.decide(self.failing_tests, self.approved_review,
+                                 previous_test_report=self.failing_tests,
+                                 previous_review_report=self.approved_review)
+        self.assertFalse(decision["retry"])
+        self.assertEqual(policy.revision_count, 1)
 
 if __name__ == "__main__":
     unittest.main()

@@ -592,9 +592,10 @@ def test_failed_developer_cannot_mutate_prior_files(feature_pipeline):
 def test_global_revision_limit_applies_to_final_regression(feature_pipeline):
     calls, _, _, details = feature_pipeline
     passing = calls.TestRunner.side_effect
-    failed = make_test_report(False, "Earlier feature regressed.")
+    # Each failure differs, so every revision made progress and only the limit stops the loop.
+    failures = iter(make_test_report(False, f"Earlier feature regressed ({n}).") for n in range(3))
     verified = iter([False, False, True, False])
-    calls.TestRunner.side_effect = lambda files, cases: passing(files, cases) if next(verified) else failed
+    calls.TestRunner.side_effect = lambda files, cases: passing(files, cases) if next(verified) else next(failures)
     calls.RevisionAgent.side_effect = [{"files": app(1)}, {"files": app(2)}]
     calls.DeveloperAgent.side_effect = [app(0), [*app(3), details]]
     result = orchestrator.run_project(REQUEST)
@@ -604,6 +605,33 @@ def test_global_revision_limit_applies_to_final_regression(feature_pipeline):
     assert calls.RevisionAgent.call_count == 2
     assert len(calls.TestRunner.call_args.args[1]) == 2
     assert result["reports"]["test_report"]["passed"] is False
+
+
+def test_same_failure_after_revision_stops_without_second_revision(feature_pipeline):
+    calls, _, _, _ = feature_pipeline
+    # The test itself is wrong: the app is revised, the same case fails with the same message.
+    calls.TestRunner.side_effect = lambda files, cases: make_test_report(False, "step[10]: none did")
+    calls.RevisionAgent.side_effect = [{"files": app(1)}, {"files": app(2)}]
+    events = []
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    assert result["status"] == "stopped"
+    assert calls.RevisionAgent.call_count == 1
+    decisions = [e["reason"] for e in events if e["event"] == "decision"]
+    assert decisions[-1] == "Stop: the last revision made no progress."
+    assert "Revision made no progress." in result["logs"]
+
+
+def test_revision_without_changes_stops(feature_pipeline):
+    calls, _, _, _ = feature_pipeline
+    failures = iter(make_test_report(False, f"Expected {n}.") for n in range(3))
+    calls.TestRunner.side_effect = lambda files, cases: next(failures)
+    calls.RevisionAgent.side_effect = lambda requirements, architecture, files, *_: {"files": files}
+    result = orchestrator.run_project(REQUEST)
+
+    assert result["status"] == "stopped"
+    assert calls.RevisionAgent.call_count == 1
+    assert "Revision made no progress." in result["logs"]
 
 
 def test_one_deadline_stops_next_feature(feature_pipeline, monkeypatch):

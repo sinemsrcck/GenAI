@@ -15,7 +15,7 @@ from agents.reviewer import ReviewerAgent
 from agents.revision import RevisionAgent
 from core import budgets
 from core import llm as shared_llm
-from core.revision_policy import DEFAULT_MAX_REVISIONS, decide_revision
+from core.revision_policy import DEFAULT_MAX_REVISIONS, decide_revision, no_progress_reason
 from core.schemas import LLMCallable, SchemaValidationError, validate_output
 from testing.runner import TestRunner
 
@@ -46,7 +46,7 @@ def _safe_stage_error(stage: str, exc: Exception) -> tuple[str, str]:
 
 
 def _safe_revision_reason(decision: dict, tests: dict, review: dict, *,
-                          limit_reached: bool, budget_reached: bool) -> str:
+                          limit_reached: bool, budget_reached: bool, no_progress: bool = False) -> str:
     """Summarize the policy inputs without revealing model-authored IDs."""
     if decision["retry"]:
         failed = sum(case["status"] == "failed" for case in tests["cases"])
@@ -62,6 +62,8 @@ def _safe_revision_reason(decision: dict, tests: dict, review: dict, *,
         return "Stop: project time budget reached."
     if limit_reached:
         return "Stop: revision limit reached."
+    if no_progress:
+        return "Stop: the last revision made no progress."
     return "Stop: policy declined another revision."
 
 
@@ -259,6 +261,7 @@ def run_project(
 
     def verify(test_cases: list, *, final: bool = True, feature_build: bool = False) -> None:
         nonlocal files
+        last_revision = {}  # the reports the last revision fixed, and whether it changed files
         while True:
             test_report = stage("TestRunner", check, files, test_cases)
             reports["test_report"] = test_report
@@ -287,13 +290,16 @@ def run_project(
                     max_revisions=DEFAULT_MAX_REVISIONS,
                     elapsed_seconds=time.monotonic() - started,
                     timeout_seconds=timeout_seconds,
+                    **last_revision,
                 ),
                 schema="revision_decision",
             )
+            no_progress = no_progress_reason(test_report, review_report, **last_revision) is not None
             reason = _safe_revision_reason(
                 decision, test_report, review_report,
                 limit_reached=revisions >= DEFAULT_MAX_REVISIONS,
                 budget_reached=time.monotonic() >= deadline,
+                no_progress=no_progress,
             )
             reports["revision_decision"] = {"retry": decision["retry"], "reason": reason}
             emit("RevisionPolicy", "decision", reason, retry=decision["retry"], reason=reason)
@@ -303,6 +309,8 @@ def run_project(
                     break
                 if revisions >= DEFAULT_MAX_REVISIONS:
                     raise _StopProject("Revision limit reached.")
+                if no_progress:
+                    raise _StopProject("Revision made no progress.")
                 raise RuntimeError("Revision policy declined another attempt.")
 
             def revise_current():
@@ -311,7 +319,10 @@ def run_project(
                     return _validate_feature_files(updated, files, architecture, complete=final)
                 return updated
 
+            before = files
             files = stage("Revision", revise_current, schema="files")
+            last_revision = {"previous_test_report": test_report, "previous_review_report": review_report,
+                             "last_revision_changed": files != before}
             clear_file_reports()
 
     try:
