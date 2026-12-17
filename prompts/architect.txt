@@ -32,7 +32,9 @@ RULES
    test_ids values are kebab-case (lowercase letters, digits and hyphens only) and unique (e.g. "add-btn").
 5. Every file path must be unique and relative (no leading "/", no "..").
 6. Repeated elements (every list item, and each button/checkbox inside an item) share ONE data-testid value;
-   never numbered values like "item-1", "item-2". Tests count them.
+   never numbered values like "item-1", "item-2". Tests count them. When a test must act on one
+   specific repeated element by what it shows (an answer option, a choice button, a tab), each of
+   those elements shows its own distinct visible text, so QA can pick it by that text.
 7. The QA agent can only do these: click, fill a text field, select a dropdown option, check/uncheck,
    hover, press a key, reload the page, open another page of the app by its path (goto), and assert that
    a test-id element is visible/hidden, enabled/disabled, checked, has an exact text, has a given input or
@@ -62,6 +64,10 @@ RULES
     data-testid values (from test_ids) used to test it; use [] only when no element can test it (purely
     visual criteria). Every navigation link test id appears in the list of at least one criterion. A criterion that requires something to be absent (for example no admin actions on the member page) lists the test ids of the elements that must not be there; QA checks them with assert_hidden or assert_count 0. Nothing mentioned in the request may be left out: every feature and every field must
     appear in the plan.
+15. Tabs, modals and screens shown on demand: every control that opens, closes or switches them (a tab
+    button, an open button, a close or cancel button) gets a test id. A criterion that uses an element
+    inside such a tab, modal or screen also lists the test id of the control that shows it in
+    design.criteria_coverage.
 
 EXAMPLE OUTPUT (for a simple counter app)
 {"stack": {"languages": ["HTML", "CSS", "JavaScript"], "frameworks": [], "storage": null}, "files": [{"path": "index.html", "purpose": "Page with the counter value and buttons.", "depends_on": []}, {"path": "style.css", "purpose": "Layout and button styles.", "depends_on": ["index.html"]}, {"path": "app.js", "purpose": "Increment, decrement and reset logic; loaded by index.html.", "depends_on": ["index.html"]}], "design": {"data_model": {"count": "number"}, "components": ["Counter display", "Increment, Decrement and Reset buttons"], "criteria_coverage": {"AC-1": ["counter-value", "increment-btn"], "AC-2": ["counter-value", "decrement-btn"], "AC-3": ["counter-value", "reset-btn"], "AC-4": []}, "notes": "Counter starts at 0 and is not saved. AC-4 is visual only."}, "test_ids": {"counter_value": "counter-value", "increment_button": "increment-btn", "decrement_button": "decrement-btn", "reset_button": "reset-btn"}}

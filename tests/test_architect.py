@@ -310,6 +310,15 @@ class TestPrompt(ArchitectAgentTestBase):
     def test_no_placeholders_left(self):
         self.assertNotRegex(self.prompt, r"\{\{[A-Z_]+\}\}")
 
+    def test_contains_distinct_visible_text_rule(self):
+        text = " ".join(self.prompt.split())
+        self.assertIn("each of those elements shows its own distinct visible text", text)
+
+    def test_contains_on_demand_controls_rule(self):
+        text = " ".join(self.prompt.split())
+        self.assertIn("Tabs, modals and screens shown on demand", text)
+        self.assertIn("also lists the test id of the control that shows it", text)
+
     def test_prompt_sent_to_llm(self):
         llm = mock.Mock(return_value=json.dumps(self.architecture))
         ArchitectAgent(llm).run(self.requirements)

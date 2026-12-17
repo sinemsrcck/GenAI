@@ -5,9 +5,32 @@ Yeni kayıtlar en üstte. Kaynak: git geçmişi ve oturum notları. "?" = bilgi 
 ## PR review / merge
 Benim kodum değil; sadece birleştirdiğim PR'lar.
 - Başkalarının PR'ları: #12 (sinem/developer-agent), #43 (elifnaz), #52 (ceren/feature-qa-scope-fix), #55 (ceren/update-manager-features-docs), #57 (elifnaz), #67 (elifnaz).
-- Kendi dallarımın PR'ları: #1, #2, #3, #4, #5, #9, #10, #15, #16, #42, #45, #46, #51, #53, #63 (aşağıdaki kayıtlarda).
+- Kendi dallarımın PR'ları: #1, #2, #3, #4, #5, #9, #10, #15, #16, #42, #45, #46, #51, #53, #63, #69 (aşağıdaki kayıtlarda).
 - Dallara `main` birleştirme (güncelleme) commit'leri: 40e1d0f, 2f6bc12, b5dca51, 3bbb34b.
 - Her PR için şema uyumu kontrolünün ayrıntısı git'te görünmüyor: ?
+
+## 2026-12-18 – Architect: tekrarlanan öğe metni + isteğe bağlı gösterilen kontroller
+- **Sorun:** Tekrarlanan öğelerden (cevap seçeneği, sekme) belirli birini seçmek için QA'nın ayırt edici bir ipucu yoktu; sekme/modal açan kontroller için test id kuralı yoktu.
+- **Yapılan:**
+  - Kural 6'nın sonuna: bir öğeyi gösterdiği metinle seçmek gerekiyorsa her öğenin kendine özgü görünür metni olur.
+  - Yeni kural 15: sekme/modal/ekranı açan, kapatan, değiştiren her kontrole test id; içindeki öğeyi kullanan kriter, onu gösteren kontrolün id'sini de `design.criteria_coverage`'a yazar. Kapsayıcıya id istenmez (kural 8 ile uyumlu).
+  - `tests/test_architect.py`'a iki prompt testi (boşluk normalize edilerek aranıyor).
+- **Dosyalar:** `prompts/architect.txt`, `tests/test_architect.py`
+- **Commit / PR:** commit edilmedi / merge edilmedi (dal `zehra/architect-target-rules`)
+- **Test:** `python -m pytest tests/test_architect.py -q` → 46 geçti, 12 subtest geçti. Başka test çalıştırılmadı.
+- **Risk / not:** Şema değişikliği yok. Prompt değişikliği; Architect çıktısına etkisi gerçek LLM ile ölçülmedi.
+- **Limitation (rapor için):** Gerçek LLM ile denenmedi.
+
+## 2026-12-18 – Manager zorunlu alanlar kuralı: merge edildi (#69)
+- **Sorun:** Aşağıdaki 17 Aralık "9f" kaydındaki işin son durumu: o kayıt "commit edilmedi" diyordu, artık main'de.
+- **Yapılan:**
+  - Manager `prompts/manager.txt`'e "Required fields" kuralı ve `tests/test_manager.py`'a prompt testi (ayrıntı aşağıdaki 9f kaydında).
+  - Aynı commit `docs/worklog/zehra.md` dosyasını da ekledi.
+- **Dosyalar:** `prompts/manager.txt`, `tests/test_manager.py`, `docs/worklog/zehra.md`
+- **Commit / PR:** 86992a3 / #69 (merge: 67ce23d)
+- **Test:** `python -m pytest tests/test_manager.py -q` → 83 geçti (18 Ara, bu oturumda çalıştırıldı).
+- **Risk / not:** Gerçek LLM doğrulama koşusu henüz yapılmadı; canlı koşuda doğrulanacak (16.00–18.00 arası Sinem'in son canlı koşusu, StudySpace + Library).
+- **Limitation (rapor için):** Gerçek LLM doğrulaması henüz yapılmadı, canlı koşuda doğrulanacak; kriter sayısındaki artışın etkisi o zamana kadar bilinmiyor.
 
 ## 2026-12-17 – Manager zorunlu alanlar kuralı (9f)
 - **Sorun:** İstek "başlık, ders adı, tarih zorunlu" dese de Manager yalnızca boş başlık kriteri üretiyordu.
@@ -15,7 +38,7 @@ Benim kodum değil; sadece birleştirdiğim PR'lar.
   - `prompts/manager.txt`'e "Required fields" kuralı: her zorunlu metin/tarih alanı için, ekleme ve düzenleme formunda ayrı boş-girdi kriteri; sabit seçenekli select için gerekmez.
   - `tests/test_manager.py`'a prompt testi.
 - **Dosyalar:** `prompts/manager.txt`, `tests/test_manager.py` (Ceren'in dosyaları, onayıyla)
-- **Commit / PR:** commit edilmedi (çalışma ağacında değişiklik var); PR / merge edilmedi. Tarih ve "PR açık" bilgisi ZEHRA_TASKS notundan, git ile uyuşmuyor: ?
+- **Commit / PR:** #69 ile merge edildi, 86992a3 / 67ce23d
 - **Test:** ilgili testler 218 geçti, 2 atlandı (oturum notuna göre); bu oturumda yeniden çalıştırılmadı.
 - **Risk / not:** Kriter sayısı artabilir ("12 to 20 criteria" ile gerilim). Gerçek LLM doğrulama koşusu yapılmadan main'e alınmamalı. Şema değişikliği yok.
 - **Limitation (rapor için):** Gerçek LLM ile doğrulanmadı.
