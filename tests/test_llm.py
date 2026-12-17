@@ -152,6 +152,12 @@ def test_invalid_settings_fail_before_transport(monkeypatch, transport, name, va
     factory.assert_not_called()
 
 
+def test_timeout_defaults_to_120_seconds_when_unset(monkeypatch):
+    monkeypatch.delenv("LLM_TIMEOUT_SECONDS", raising=False)
+
+    assert client._load_settings().timeout == 120
+
+
 def test_missing_api_key_fails_before_transport(monkeypatch, transport):
     _, factory, _ = transport
     monkeypatch.delenv("LLM_API_KEY")

@@ -4,6 +4,23 @@ Rol: Developer Agent, başlangıçtaki Revision Agent, ilgili test, entegrasyon 
 Git kimliği: `sinemsrcck` (commit'ler) / `Sinem Sarıçiçek` (PR merge'leri).
 Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından veya yerel oturum kayıtlarından alınmıştır; kaynağı bulunamayan alanlar "?" ile işaretlidir.
 
+## 2026-12-18 – QA adımlarında has_text desteği
+
+- **Sorun:** Aynı data-testid'yi paylaşan elemanlardan biri kendi görünen metniyle seçilemiyordu. Kök neden genel: `within` yalnızca farklı test ID'li bir çevreleyen kapsayıcıyı metinle seçebiliyor (QA, aynı ID'yle kapsamayı reddediyor), `within` olmayan tek elemanlık adımlar da her zaman ilk eşleşmeyi kullanıyordu. Bu yüzden seçenek, seçim butonu veya sekme gibi metni kendisi taşıyan tekrarlanan elemanlarda testler hep ilk elemana gidiyordu. Görev İrem'in onayıyla tarafımdan üstlenildi; JS console error kontrolünü Seray (Zeynep Seray Uğur) üstlendi.
+- **Yapılan:**
+  - Şema (`TestStep.has_text`) ve QA doğrulaması aynı kuralları uyguluyor: boş, yalnızca whitespace, string olmayan ve geçersiz UTF-8 değerler ile `reload`/`goto` üzerinde kullanım reddediliyor; alan yoksa veya `None` ise eski davranış. QA'nın kendi-kapsama hata mesajı `has_text`'i öneriyor. QA prompt'una `within`/`has_text` farkı ve filtrelenmiş elemanlar üzerinde `assert_count`/metin kontrollerinin davranışı eklendi.
+  - Runner (yalnızca `_run_step` ve iki yardımcı fonksiyon): tam metin eşleşmesi (trim, büyük-küçük harf duyarlı, regex karakterleri escape edilir, içerdeki whitespace dizileri tek boşluk sayılır). Tek elemanlık işlemlerde ilk eşleşme beklenir (dinamik içerik), birden fazla tam eşleşmede açıklayıcı belirsizlik hatası verilir; `assert_count`, `assert_any_text`, `assert_no_text` çoklu eşleşmeye izin verir.
+  - `within` ile birlikte kullanılabilir (önce kapsayıcı, sonra metin); `within` davranışı değişmedi. Eşleşme yoksa mevcut timeout mekanizmasıyla yalnızca ilgili test düşer.
+- **Dosyalar:** `core/schemas.py`, `agents/qa.py`, `prompts/qa.txt`, `testing/runner.py`, `tests/test_schemas.py`, `tests/test_qa.py`, `tests/test_runner.py`
+- **Commit / PR:** ? / ? (henüz oluşturulmadı; branch `sinem/qa-step-has-text`)
+- **Test:**
+  - Hedefli (`test_schemas.py`, `test_qa.py`, `test_runner.py`): 281 passed. Yeni gerçek Chromium testleri: 13/13 passed (tam eşleşme ve alt-dize ayrımı, case, trim, içerdeki whitespace, regex karakterleri, geç eklenen eleman, `within` ile birlikte, belirsizlik hatası, koleksiyon kontrolleri, gizli eleman, eşleşme yokken suite'in devam etmesi, alan yok/`None`).
+  - Runner değişikliği geçici olarak geri alınınca: 11 yeni test failed, 2 geriye dönük uyumluluk testi passed.
+  - Uyumluluk (runner/QA/şemayı kullanan diğer test dosyaları): 312 passed, 2 skipped. `git diff --check` temiz.
+  - Tam suite (Sinem'in terminalinde, bu branch'te): 919 passed, 2 skipped, 14 warnings, 334.88 s.
+- **Risk / not:** `core/schemas.py` Zehra'nın dosyası; şema değişikliğini PR üzerinden Zehra inceleyecek, `docs/contracts.md` güncellemesini de aynı PR'a o ekleyecek. Testler tek fonksiyonlarda olsa da `testing/runner.py` ve `tests/test_runner.py` Seray'ın console error çalışmasıyla aynı dosyalar; küçük bir ekleme çakışması çıkabilir.
+- **Limitation (rapor için):** Belirsizlik kontrolü anlıktır: elemanlar art arda eklenirken ikinci eşleşme henüz yoksa ilk eleman kullanılabilir; `assert_hidden` beklemez. QA'nın `has_text`'i kullandığı canlı LLM koşusuyla henüz doğrulanmadı. PR #70 (Architect) ve Seray'ın console error PR'ı ile entegrasyon bekleniyor.
+
 ## 2026-12-18 – Tekrarlı işlemlerin önlenmesi, state ve persistence kuralları
 
 - **Sorun:** JS prompt'unda işlemden önce mevcut durumun kontrol edilmesi, tekrarlı submit/yan etkinin önlenmesi ve render başına listener birikmesi ele alınmıyordu. Örnek verinin yalnızca storage key yokken yazılacağı da belirtilmemişti. Daha önce üretilmiş bir projede (`b5dcea79…/application/store.js`) kayıtlı liste boşalınca örnek veri yeniden yazılıyordu.
