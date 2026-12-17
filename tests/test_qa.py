@@ -323,6 +323,17 @@ class TestStepValidation(QAAgentTestBase):
             "within uses an unknown test id: 'not-a-real-id'",
         )
 
+    def test_within_rejects_self_scoping(self):
+        # Real bug from a paid-API run: QA scoped "member-book-item" within a container
+        # of test_id "member-book-item" itself. container.locator(selector) only
+        # searches descendants, never the container element, so this can never match
+        # anything and the case times out waiting for an element that cannot exist.
+        self.assert_rejected(
+            self.replace_steps([{"op": "assert_visible", "test_id": "todo-item",
+                                  "within": {"test_id": "todo-item", "has_text": "Buy milk"}}]),
+            "within.test_id must not be the same as the step's own test_id ('todo-item')",
+        )
+
     def test_within_not_allowed_on_reload_or_goto(self):
         # Neither op targets a single element, so "within" (silently) has nothing to
         # scope - it is only validated (and used) for ops that take a "test_id".
