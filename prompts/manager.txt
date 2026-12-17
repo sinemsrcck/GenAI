@@ -28,6 +28,11 @@ must appear in at least one acceptance criterion; never drop one silently.
 - Forms: every form has at least one criterion for empty or invalid input, with a concrete result
   such as "an error message is visible and nothing is saved". This applies to each form on its
   own, edit forms as well as add forms.
+- Required fields: when the request marks fields as required (for example "each X must have A, B
+  and C" or "validate all required fields"), write one empty-input criterion for each required
+  text or date field, in every form where that field can be entered (both the add form and the
+  edit form). A select with a fixed list of options that always has a value needs no empty-input
+  criterion.
 - Structure: when the request states the structure (separate pages, separate roles, specific page
   names), keep it exactly and say so explicitly in a criterion. Never turn a separate page into a
   view switch or a tab. Later agents learn the structure only from your requirements.

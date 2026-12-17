@@ -176,6 +176,15 @@ def test_build_prompt_contains_visual_preferences_rule():
     assert "Do not turn visual preferences into acceptance criteria" in prompt
 
 
+def test_build_prompt_contains_required_fields_rule():
+    from agents.manager import build_prompt
+
+    prompt = build_prompt("Each task must have a title, course name and due date.")
+    assert "one empty-input criterion for each required\n  text or date field" in prompt
+    assert "(both the add form and the\n  edit form)" in prompt
+    assert "A select with a fixed list of options that always has a value needs no empty-input" in prompt
+
+
 def test_prompt_examples_are_valid_requirements():
     examples = [line for line in PROMPT.splitlines() if line.startswith('{"id"')]
     assert len(examples) == 2
