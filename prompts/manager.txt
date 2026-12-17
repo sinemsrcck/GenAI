@@ -50,6 +50,12 @@ must appear in at least one acceptance criterion; never drop one silently.
   is reloaded.
 - Observable: every criterion must be checkable from the user interface: visible text, field
   value, count, enabled or disabled state, or which page is shown.
+- Visual preferences: if the request states visual preferences (colors, fonts/typography,
+  light/dark theme, style, layout), copy them into "description" in the user's own words, as one
+  sentence starting with "Visual preferences:". Keep every stated preference, add none that the
+  user did not state, and write nothing about visuals when the request has none.
+- Do not turn visual preferences into acceptance criteria unless the request ties them to
+  observable behavior.
 
 Feature plan (the "features" JSON field): after writing the criteria, plan the order in which
 the app is built.

@@ -53,6 +53,8 @@ Ceren: final_result
 
 Each `required_test_ids` value must match `^[a-z0-9-]+$` and be unique. The Architect must use every value unchanged as a `test_ids` value; otherwise `parse_response` raises `ArchitectAgentError` naming the missing values.
 
+`description` may contain a "Visual preferences:" sentence (the user's stated colors, fonts, theme, style or layout) that the Developer's CSS step follows.
+
 ### Manager rules
 
 These are checked by `agents/manager.py`, not by the schema.

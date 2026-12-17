@@ -167,6 +167,15 @@ def test_prompt_contains_coverage_rules(rule):
     assert rule in PROMPT
 
 
+def test_build_prompt_contains_visual_preferences_rule():
+    from agents.manager import build_prompt
+
+    prompt = build_prompt("Make a todo app in dark theme with blue buttons.")
+    assert 'as one\n  sentence starting with "Visual preferences:"' in prompt
+    assert "add none that the\n  user did not state" in prompt
+    assert "Do not turn visual preferences into acceptance criteria" in prompt
+
+
 def test_prompt_examples_are_valid_requirements():
     examples = [line for line in PROMPT.splitlines() if line.startswith('{"id"')]
     assert len(examples) == 2
