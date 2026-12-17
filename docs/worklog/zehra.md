@@ -15,9 +15,10 @@ Benim kodum değil; sadece birleştirdiğim PR'lar.
   - Kural 6'nın sonuna: bir öğeyi gösterdiği metinle seçmek gerekiyorsa her öğenin kendine özgü görünür metni olur.
   - Yeni kural 15: sekme/modal/ekranı açan, kapatan, değiştiren her kontrole test id; içindeki öğeyi kullanan kriter, onu gösteren kontrolün id'sini de `design.criteria_coverage`'a yazar. Kapsayıcıya id istenmez (kural 8 ile uyumlu).
   - `tests/test_architect.py`'a iki prompt testi (boşluk normalize edilerek aranıyor).
+  - Sinem'in incelemesiyle: sabit sekme/rol butonları ayrı test id, kural 7'ye metinle seçme yeteneği, kural 15'e kapatma/iptal kontrolü.
 - **Dosyalar:** `prompts/architect.txt`, `tests/test_architect.py`
-- **Commit / PR:** commit edilmedi / merge edilmedi (dal `zehra/architect-target-rules`)
-- **Test:** `python -m pytest tests/test_architect.py -q` → 46 geçti, 12 subtest geçti. Başka test çalıştırılmadı.
+- **Commit / PR:** 84cced8 + bu yeni commit / #70 (merge edilmedi)
+- **Test:** `python -m pytest tests/test_architect.py -q` → 47 geçti, 12 subtest geçti (inceleme düzeltmelerinden sonra). Başka test çalıştırılmadı.
 - **Risk / not:** Şema değişikliği yok. Prompt değişikliği; Architect çıktısına etkisi gerçek LLM ile ölçülmedi.
 - **Limitation (rapor için):** Gerçek LLM ile denenmedi.
 

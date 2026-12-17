@@ -33,12 +33,15 @@ RULES
 5. Every file path must be unique and relative (no leading "/", no "..").
 6. Repeated elements (every list item, and each button/checkbox inside an item) share ONE data-testid value;
    never numbered values like "item-1", "item-2". Tests count them. When a test must act on one
-   specific repeated element by what it shows (an answer option, a choice button, a tab), each of
-   those elements shows its own distinct visible text, so QA can pick it by that text.
+   specific repeated element by what it shows (an answer option, a choice button), each of
+   those elements shows its own distinct visible text, so QA can pick it by that text. A fixed set
+   of different controls (tabs, role or mode buttons) is not a repeated element: give each one its
+   own test id, like navigation links.
 7. The QA agent can only do these: click, fill a text field, select a dropdown option, check/uncheck,
    hover, press a key, reload the page, open another page of the app by its path (goto), and assert that
    a test-id element is visible/hidden, enabled/disabled, checked, has an exact text, has a given input or
-   dropdown value, or appears N times.
+   dropdown value, or appears N times. QA can also act on or check one of several elements that
+   share a test id by picking it by its visible text.
    So every acceptance criterion must be checkable with these: give an element for every displayed result or value,
    for every error/validation message, and for every repeated item that is counted. Also give a test id to
    every dropdown, every button that can be disabled, every field whose value is checked, and every
@@ -67,7 +70,8 @@ RULES
 15. Tabs, modals and screens shown on demand: every control that opens, closes or switches them (a tab
     button, an open button, a close or cancel button) gets a test id. A criterion that uses an element
     inside such a tab, modal or screen also lists the test id of the control that shows it in
-    design.criteria_coverage.
+    design.criteria_coverage, and, when the criterion closes or cancels it, the test id of that
+    control too.
 
 EXAMPLE OUTPUT (for a simple counter app)
 {"stack": {"languages": ["HTML", "CSS", "JavaScript"], "frameworks": [], "storage": null}, "files": [{"path": "index.html", "purpose": "Page with the counter value and buttons.", "depends_on": []}, {"path": "style.css", "purpose": "Layout and button styles.", "depends_on": ["index.html"]}, {"path": "app.js", "purpose": "Increment, decrement and reset logic; loaded by index.html.", "depends_on": ["index.html"]}], "design": {"data_model": {"count": "number"}, "components": ["Counter display", "Increment, Decrement and Reset buttons"], "criteria_coverage": {"AC-1": ["counter-value", "increment-btn"], "AC-2": ["counter-value", "decrement-btn"], "AC-3": ["counter-value", "reset-btn"], "AC-4": []}, "notes": "Counter starts at 0 and is not saved. AC-4 is visual only."}, "test_ids": {"counter_value": "counter-value", "increment_button": "increment-btn", "decrement_button": "decrement-btn", "reset_button": "reset-btn"}}
