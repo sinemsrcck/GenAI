@@ -104,6 +104,10 @@ class TestPrompt(QAAgentTestBase):
     def test_no_placeholders_left(self):
         self.assertNotIn("{{", self.prompt)
 
+    def test_prompt_warns_about_open_edit_forms(self):
+        self.assertIn("replaces that row's normal display elements in the DOM", self.prompt)
+        self.assertIn("use assert_value on the edit input itself", self.prompt)
+
     def test_prompt_sent_to_llm(self):
         llm = mock.Mock(return_value=response(self.valid_cases))
         QAAgent(llm).run(self.requirements, self.architecture)
@@ -321,6 +325,17 @@ class TestStepValidation(QAAgentTestBase):
             self.replace_steps([{"op": "click", "test_id": "delete-btn",
                                   "within": {"test_id": "not-a-real-id", "has_text": "x"}}]),
             "within uses an unknown test id: 'not-a-real-id'",
+        )
+
+    def test_within_rejects_self_scoping(self):
+        # Real bug from a paid-API run: QA scoped "member-book-item" within a container
+        # of test_id "member-book-item" itself. container.locator(selector) only
+        # searches descendants, never the container element, so this can never match
+        # anything and the case times out waiting for an element that cannot exist.
+        self.assert_rejected(
+            self.replace_steps([{"op": "assert_visible", "test_id": "todo-item",
+                                  "within": {"test_id": "todo-item", "has_text": "Buy milk"}}]),
+            "within.test_id must not be the same as the step's own test_id ('todo-item')",
         )
 
     def test_within_not_allowed_on_reload_or_goto(self):

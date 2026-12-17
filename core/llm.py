@@ -10,6 +10,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from email.utils import parsedate_to_datetime
 from threading import Lock, TIMEOUT_MAX
 from typing import Callable, Iterator
 from urllib.error import HTTPError, URLError
@@ -229,13 +230,23 @@ def _unwrap_single_object(text: str) -> str:
 
 
 _MAX_RETRY_AFTER = 60.0
+_SERVICE_UNAVAILABLE_BACKOFF = (30.0, 45.0, 60.0)
 
 
-def _retry_after_seconds(headers) -> float | None:
+def _retry_after_seconds(headers, *, allow_date: bool = False) -> float | None:
+    header = (headers or {}).get("Retry-After", "")
     try:
-        value = float((headers or {}).get("Retry-After", ""))
+        value = float(header)
     except (TypeError, ValueError):
-        return None
+        if not allow_date:
+            return None
+        try:
+            date = parsedate_to_datetime(header)
+            if date.tzinfo is None:
+                return None
+            value = max(0.0, date.timestamp() - time.time())
+        except (TypeError, ValueError, OverflowError, OSError):
+            return None
     if value != value or value < 0:  # NaN or negative
         return None
     return min(value, _MAX_RETRY_AFTER)
@@ -373,6 +384,7 @@ def _request(settings: _Settings, prompt: str, json_mode: bool, *,
             time.sleep(initial_wait)
     for attempt in range(settings.max_retries + 1):
         retry_after = None
+        unavailable = False
         eligible = False
         try:
             remaining = (_wait_for_request_slot(settings.min_interval, not_before)
@@ -395,8 +407,9 @@ def _request(settings: _Settings, prompt: str, json_mode: bool, *,
                 422: "Request could not be processed.",
                 429: "Rate limit exceeded.",
             }.get(exc.code)
-            if exc.code == 429:
-                retry_after = _retry_after_seconds(exc.headers)
+            unavailable = exc.code == 503
+            if exc.code == 429 or unavailable:
+                retry_after = _retry_after_seconds(exc.headers, allow_date=unavailable)
             if exc.code in (400, 422, 429):
                 code, detail = _error_detail(exc)
                 if exc.code == 429 and retry_after is None:
@@ -424,8 +437,11 @@ def _request(settings: _Settings, prompt: str, json_mode: bool, *,
             if allow_fallback and eligible:
                 raise _FallbackEligible(exhausted, retry_after)
             raise LLMRequestError(exhausted)
-        # Rate limits (429) usually say how long to wait; honour it up to a minute.
-        delay = retry_after if retry_after is not None else min(0.5 * 2**attempt, 4.0)
+        if unavailable:
+            backoff = _SERVICE_UNAVAILABLE_BACKOFF[min(attempt, len(_SERVICE_UNAVAILABLE_BACKOFF) - 1)]
+            delay = max(backoff, retry_after or 0.0)
+        else:
+            delay = retry_after if retry_after is not None else min(0.5 * 2**attempt, 4.0)
         _remaining_time(delay)
         next_attempt = attempt + 2
         _logger.info("LLM retry: %s Attempt %d, waiting %g seconds.", message, next_attempt, delay)

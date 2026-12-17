@@ -94,10 +94,11 @@ def test_agent_output_panels_failed():
     assert "Execution Logs" in expander_labels    
     
 def test_agent_output_panels_stopped():
-    """Verify available agent outputs remain visible when stopped."""
+    """Verify agent outputs, failure details and logs remain visible when stopped."""
 
     fake_result = {
         "status": "stopped",
+        "files": [],
         "reports": {
             "requirements": {
                 "id": "test-app",
@@ -112,10 +113,19 @@ def test_agent_output_panels_stopped():
                         "id": "TC-01",
                         "description": "Check application output",
                     }
-                ]
+                ],
             },
         },
-        "logs": ["Project stopped after QA"],
+        "logs": [
+            "Developing feature F02 (2/4).",
+            "Developer started.",
+            "Developer completed.",
+            "QA started.",
+            "QA stopped at the project time budget.",
+            "Project time budget reached.",
+            "Project finished with status stopped.",
+        ],
+        "revisions": 0,
     }
 
     with (
@@ -134,6 +144,31 @@ def test_agent_output_panels_stopped():
     assert "Manager — Requirements" in expander_labels
     assert "Architect — Architecture" in expander_labels
     assert "QA — Test Cases" in expander_labels
+    assert "Execution Logs" in expander_labels
+
+    assert any(
+        item.value == "Project generation stopped before completion."
+        for item in at.warning
+    )
+
+    assert any(
+        item.value == "#### Failure details"
+        for item in at.markdown
+    )
+
+    logs_expander = next(
+        item for item in at.get("expander")
+        if item.label == "Execution Logs"
+    )
+
+    displayed_logs = [
+        item.value for item in logs_expander.get("markdown")
+    ]
+
+    for message in fake_result["logs"]:
+        assert message in displayed_logs
+
+    assert not at.error
 
 
 BEFORE_REVISION = [
@@ -274,3 +309,35 @@ def test_pipeline_unexpected_error():
     at = run_app_with_events(completed(["Manager"]), RuntimeError("mock error"))
 
     assert pipeline_state(at)["note"] == "Project failed"
+def test_project_timeout_from_environment(monkeypatch):
+    """Verify the configured project timeout reaches the orchestrator."""
+
+    monkeypatch.setenv("PROJECT_TIMEOUT_SECONDS", "1500")
+
+    fake_result = {
+        "status": "stopped",
+        "files": [],
+        "reports": {},
+        "logs": ["Project time budget reached."],
+        "revisions": 0,
+    }
+
+    with (
+        patch(
+            "core.orchestrator.run_project",
+            return_value=fake_result,
+        ) as mock_run_project,
+        patch(
+            "agents.documentation.create_documentation_hook",
+            return_value=None,
+        ),
+    ):
+        at = AppTest.from_file("../app.py", default_timeout=15).run()
+
+        at.text_area[0].set_value("Create a test app").run()
+        at.button[0].click().run()
+
+    assert not at.exception, at.exception
+    mock_run_project.assert_called_once()
+
+    assert mock_run_project.call_args.kwargs["timeout_seconds"] == 1500

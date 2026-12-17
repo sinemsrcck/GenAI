@@ -175,6 +175,17 @@ This behavior takes effect when [PR #53](https://github.com/sinemsrcck/GenAI/pul
 is merged. Avoid unnecessary splits: the team estimated one three-feature example could rise
 from about 9 to 17 LLM calls. Actual counts depend on files, QA and retries.
 
+## HTTP 503 backoff
+
+HTTP 503 retry delays are 30, 45, and 60 seconds. Additional retries keep the
+60-second delay. The default `LLM_MAX_RETRIES=2` schedules 75 seconds of backoff
+before the third primary attempt, excluding request time. A longer valid
+`Retry-After` takes precedence up to the existing 60-second cap. The retry delay
+and minimum request interval overlap. If the remaining project budget cannot
+fit the next retry, the request stops with a budget error. Fallback remains
+eligible after the primary exhausts its retries, provided there is time left
+for the fallback call.
+
 ## Optional fallback provider
 
 Set all three fallback variables or leave all three blank. After the primary
@@ -182,19 +193,23 @@ provider exhausts its retries on HTTP 429, HTTP 503, or a timeout, the same
 prompt can go to the fallback once. Permanent errors and token truncation retain
 their current handling. A failed fallback preserves the primary error. Subsequent
 calls start with the primary provider. Both endpoints use the same JSON/text
-context, per-attempt timeout, pacing and project deadline. The final 429 delay
+context, per-attempt timeout, pacing and project deadline. The final 429 delay or a final 503 Retry-After header
 still applies before switching. Logs record only the fallback host, model and
 safe failure category.
 
-For a demo with a separately configured Gemini primary, an optional backup is:
+For a demo, set the primary to Gemini and optionally configure Groq as backup:
 
 ```dotenv
+LLM_API_URL=https://generativelanguage.googleapis.com/v1beta/openai/chat/completions
+# Set the team-approved Gemini model ID.
+LLM_MODEL=
+LLM_API_KEY=
 LLM_FALLBACK_API_URL=https://api.groq.com/openai/v1/chat/completions
 LLM_FALLBACK_MODEL=openai/gpt-oss-120b
 LLM_FALLBACK_API_KEY=
 ```
 
-Supply the missing key through environment secrets. Keep fallback disabled for
+Supply separate Gemini and Groq keys through environment secrets. Keep fallback disabled for
 controlled comparisons so each run measures one model.
 
 ## Measuring a live demo

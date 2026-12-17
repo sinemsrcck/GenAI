@@ -423,6 +423,94 @@ class TestWithinScopesActionsToOneRow(unittest.TestCase):
         self.assertEqual(report["cases"][0]["status"], "failed")
 
 
+EDIT_FORM_HTML = """<!DOCTYPE html>
+<html><body>
+<div data-testid="admin-book-item"></div>
+<script>
+  var author = "Original Author";
+  var item = document.querySelector('[data-testid=admin-book-item]');
+
+  function renderDisplay() {
+    item.innerHTML =
+      '<span data-testid="admin-book-author">' + author + '</span>' +
+      '<button data-testid="edit-btn">Edit</button>';
+    item.querySelector('[data-testid=edit-btn]').onclick = renderEdit;
+  }
+
+  function renderEdit() {
+    // Mirrors admin.js: editing mode renders ONLY the form, the display
+    // elements (admin-book-author) are removed from the DOM entirely,
+    // not merely hidden, until Save or Cancel.
+    item.innerHTML =
+      '<input data-testid="edit-author-input" value="' + author + '">' +
+      '<div data-testid="edit-error-msg"></div>' +
+      '<button data-testid="save-btn">Save</button>' +
+      '<button data-testid="cancel-btn">Cancel</button>';
+    item.querySelector('[data-testid=save-btn]').onclick = function () {
+      var val = item.querySelector('[data-testid=edit-author-input]').value.trim();
+      if (!val) {
+        item.querySelector('[data-testid=edit-error-msg]').textContent = 'Author cannot be empty.';
+        return;
+      }
+      author = val;
+      renderDisplay();
+    };
+    item.querySelector('[data-testid=cancel-btn]').onclick = renderDisplay;
+  }
+
+  renderDisplay();
+</script>
+</body></html>
+"""
+
+EDIT_FORM_FILES = [{"path": "index.html", "content": EDIT_FORM_HTML}]
+
+
+class TestClosedFormBeforeDisplayAssertion(unittest.TestCase):
+    """Sinem's library-app finding (F-1:TC-4): the edit form stays on the page (with
+    display-mode hidden, not removed) after a rejected save. Asserting on the display
+    test_id while the form is still open finds it but it is hidden, so assert_any_text
+    still fails for admin.js's real pattern (the element is removed outright, not just
+    hidden) - either way, the fix is the same: close the form before asserting on the
+    display element, per prompts/qa.txt rule 7."""
+
+    def run_case(self, steps):
+        case = {"id": "TC-1", "criterion_id": "AC-1", "description": "d", "steps": steps}
+        return runner().run(EDIT_FORM_FILES, [case])
+
+    def test_asserting_display_text_while_form_open_fails(self):
+        report = self.run_case([
+            {"op": "click", "test_id": "edit-btn"},
+            {"op": "fill", "test_id": "edit-author-input", "value": ""},
+            {"op": "click", "test_id": "save-btn"},
+            {"op": "assert_visible", "test_id": "edit-error-msg"},
+            {"op": "assert_any_text", "test_id": "admin-book-author", "equals": "Original Author"},
+        ])
+        self.assertFalse(report["passed"])
+        self.assertEqual(report["cases"][0]["status"], "failed")
+
+    def test_cancel_then_assert_display_text_passes(self):
+        report = self.run_case([
+            {"op": "click", "test_id": "edit-btn"},
+            {"op": "fill", "test_id": "edit-author-input", "value": ""},
+            {"op": "click", "test_id": "save-btn"},
+            {"op": "assert_visible", "test_id": "edit-error-msg"},
+            {"op": "click", "test_id": "cancel-btn"},
+            {"op": "assert_any_text", "test_id": "admin-book-author", "equals": "Original Author"},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_assert_value_on_edit_input_passes_without_closing_form(self):
+        report = self.run_case([
+            {"op": "click", "test_id": "edit-btn"},
+            {"op": "fill", "test_id": "edit-author-input", "value": ""},
+            {"op": "click", "test_id": "save-btn"},
+            {"op": "assert_visible", "test_id": "edit-error-msg"},
+            {"op": "assert_value", "test_id": "edit-author-input", "equals": ""},
+        ])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+
 class TestSuiteTimeoutScalesWithCaseCount(unittest.TestCase):
     """The total time budget comes from core.budgets when not overridden explicitly
     (Seray's core/budgets.py wiring), including TEST_SUITE_SECONDS_PER_CASE scaling."""

@@ -58,10 +58,15 @@ Each `required_test_ids` value must match `^[a-z0-9-]+$` and be unique. The Arch
 These are checked by `agents/manager.py`, not by the schema.
 
 - `id`, `description` and every acceptance criterion's `id` and `text` are not blank, and criterion ids are unique.
-- For now the Manager rejects a non-empty `features` list; an empty list is accepted.
+- `features` may be empty or filled. The Features rules below are checked by the schema.
 
 The Manager prompt also asks for the following; `parse_response` does not check it:
 
+- A small app (one main behavior, or fewer than 6 acceptance criteria) has `"features": []`.
+- Otherwise there are 2 to 4 features with ids `F-1`, `F-2`, ... in build order: the foundation (data model and main page) first, then the behaviors that depend on it, and roles and navigation last.
+- Feature titles are short and user-facing.
+- Every criterion is testable with its own and earlier features only, and stays true after later features are added (QA cases run again after each feature).
+- A form with all its fields, and any role switch or gate that other actions depend on, belong to the first feature that needs them. Of the role and navigation criteria, only cross-page navigation and checks that admin actions are absent come last.
 - With more than one role, one criterion shows that the lower-privilege page or view offers no admin actions (hidden or absent elements).
 - With more than one page, one criterion moves between the pages with their links.
 
@@ -69,14 +74,14 @@ If an answer fails validation, `ManagerAgent.run()` asks the model once more, wi
 
 ### Features
 
-The order of `features` is the development order. An empty or missing list means the app is built in one step. When the list is not empty:
+The Manager produces `features`. The order of the list is the development order. An empty or missing list means the app is built in one step. When the list is not empty:
 
 - feature ids are unique;
 - acceptance criterion ids are unique;
 - every id in `features[].criteria` exists in `acceptance_criteria`;
 - every acceptance criterion belongs to exactly one feature (none missing, none repeated).
 
-The orchestrator cannot build feature by feature yet: it currently stops a project whose `features` list is not empty (see `docs/orchestration.md`).
+The orchestrator builds a non-empty list feature by feature (see `docs/orchestration.md`).
 
 ## architecture: `Architecture`
 
@@ -150,11 +155,12 @@ Nested relative paths such as `css/style.css` are allowed.
 | cases[].steps | list[TestStep] | yes | İrem | runner |
 | steps[].op | one of the operations below | yes | İrem | runner |
 | steps[].test_id | non-empty str | every op except `reload` and `goto` | İrem | runner |
+| steps[].within | object `{"test_id": str, "has_text": str}`, both non-empty; `test_id` must be one of the `architecture.test_ids` values | no; any op except `reload` and `goto` | İrem | runner |
 | steps[].path | str: safe relative path (see Path rules) | `goto` | İrem | runner |
 | steps[].value | str | `fill`, `select` | İrem | runner |
 | steps[].key | str | `press` | İrem | runner |
 | steps[].checked | bool | `assert_checked` | İrem | runner |
-| steps[].equals | int (not bool) for `assert_count`; str for `assert_text` and `assert_value` | `assert_count`, `assert_text`, `assert_value` | İrem | runner |
+| steps[].equals | int (not bool) for `assert_count`; str for `assert_text`, `assert_value`, `assert_any_text` and `assert_no_text` | `assert_count`, `assert_text`, `assert_value`, `assert_any_text`, `assert_no_text` | İrem | runner |
 
 ### Test step operations
 
@@ -174,8 +180,12 @@ Nested relative paths such as `css/style.css` are allowed.
 | `assert_count` | `equals` (int) | Counts all elements with the `test_id`. |
 | `assert_text` | `equals` (str) | Compares the visible element's text, with surrounding whitespace removed. |
 | `assert_value` | `equals` (str) | Compares the live value of an `<input>`, `<textarea>` or `<select>`. |
+| `assert_any_text` | `equals` (str) | Passes if at least one element with the `test_id` has exactly this text (surrounding whitespace removed). Content-based, not positional. |
+| `assert_no_text` | `equals` (str) | Passes if no element with the `test_id` has this text. Like `assert_hidden`, it is exempt from the page rule (the element may be absent). |
 
-Except for `assert_count`, element operations act on the first element with the `test_id`.
+Except for `assert_count`, `assert_any_text` and `assert_no_text`, element operations act on the first element with the `test_id`.
+
+Optional `within` scopes a step to a container instead of the first match on the page: the runner picks the elements with `within.test_id` whose text contains `within.has_text`, then looks for the step's `test_id` inside them. This lets a step reach one specific row or card (for example the newly added item) rather than seed data. It applies to every op except `reload` and `goto`, including `assert_count`, `assert_any_text` and `assert_no_text`. The page rule always applies to `within.test_id`: it is a presence reference, so it is never exempt, even when the step's own op is `assert_hidden`, `assert_no_text` or `assert_count` 0.
 
 The schema checks the fields above. Types are strict: values are not converted (for example, `"1"` is not accepted as `1`). `TestStep` allows extra fields. `agents/qa.py` also requires that:
 

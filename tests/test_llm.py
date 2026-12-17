@@ -87,7 +87,7 @@ def test_retries_transient_http_error(transport, status):
 
     assert client.llm("prompt") == "model reply"
     assert error.fp.closed
-    sleep.assert_called_once_with(20.0 if status == 429 else 0.5)
+    sleep.assert_called_once_with({429: 20.0, 503: 30.0}.get(status, 0.5))
 
 
 def test_retry_limit_counts_additional_attempts(transport):
@@ -99,7 +99,7 @@ def test_retry_limit_counts_additional_attempts(transport):
 
     assert str(exc.value) == "LLM endpoint returned HTTP 503. Attempts: 3."
     assert opener.open.call_count == 3
-    assert [call.args for call in sleep.call_args_list] == [(0.5,), (1.0,)]
+    assert [call.args for call in sleep.call_args_list] == [(30.0,), (45.0,)]
 
 
 def test_zero_retries_exposes_safe_timeout_error(transport, monkeypatch):
@@ -253,14 +253,14 @@ def test_oversized_backoff_does_not_sleep_or_retry(monkeypatch, transport):
 def test_rechecks_budget_after_sleep_before_retry(monkeypatch, transport):
     opener, _, sleep = transport
     opener.open.side_effect = http_error(503)
-    clock = Mock(side_effect=[10.0, 10.0, 10.0, 10.0, 12.0])
+    clock = Mock(side_effect=[10.0, 10.0, 10.0, 10.0, 41.0])
     monkeypatch.setattr(client.time, "monotonic", clock)
 
-    with client.project_budget(12.0), pytest.raises(client.LLMRequestError, match="time budget"):
+    with client.project_budget(41.0), pytest.raises(client.LLMRequestError, match="time budget"):
         client.llm("prompt")
 
     opener.open.assert_called_once()
-    sleep.assert_called_once_with(0.5)
+    sleep.assert_called_once_with(30.0)
 
 
 def test_retry_log_uses_safe_reason_and_next_attempt(transport, caplog):
@@ -446,7 +446,7 @@ def test_fallback_after_primary_retry_exhaustion(transport, fallback_config, sta
     assert json.loads(requests[3].data)["model"] == "backup-model"
     assert "backup.invalid model=backup-model" in caplog.text
     assert not any(word in caplog.text for word in ("private", "backup-key", "fake-key"))
-    assert [call.args[0] for call in sleep.call_args_list] == ([2, 2, 2] if status == 429 else [0.5, 1.0])
+    assert [call.args[0] for call in sleep.call_args_list] == {429: [2, 2, 2], 503: [30, 45, 2], None: [0.5, 1.0]}[status]
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 413])
@@ -527,3 +527,42 @@ def test_invalid_fallback_settings_do_not_make_a_request(monkeypatch, transport,
         client.llm("prompt")
     assert not value or value not in str(error.value)
     transport[1].assert_not_called()
+
+
+@pytest.mark.parametrize("retries,expected", [(3, [30, 45, 60]), (5, [30, 45, 60, 60, 60])])
+def test_503_backoff_increases_then_caps(monkeypatch, transport, retries, expected):
+    opener, _, sleep = transport
+    monkeypatch.setenv("LLM_MAX_RETRIES", str(retries))
+    opener.open.side_effect = [http_error(503) for _ in expected] + [text_response()]
+    assert client.llm("prompt") == "model reply"
+    assert [call.args[0] for call in sleep.call_args_list] == expected
+
+
+@pytest.mark.parametrize("header,expected", [("2", 30), ("45", 45), ("120", 60), ("bad", 30),
+                                            ("Thu, 01 Jan 1970 00:17:20 GMT", 40)])
+def test_503_respects_retry_after(monkeypatch, transport, header, expected):
+    opener, _, sleep = transport
+    monkeypatch.setattr(client.time, "time", lambda: 1000)
+    opener.open.side_effect = [http_error(503, {"Retry-After": header}), text_response()]
+    assert client.llm("prompt") == "model reply"
+    sleep.assert_called_once_with(expected)
+
+
+@pytest.mark.parametrize("deadline,interval,expected", [(129, 12, None), (130, 12, None), (131, 12, 30), (150, 40, 40)])
+def test_503_wait_shares_pacing_and_deadline(monkeypatch, transport, deadline, interval, expected):
+    opener, _, sleep = transport
+    now = [100.0]
+    monkeypatch.setattr(client.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(client, "_last_request_start", None)
+    monkeypatch.setenv("LLM_MIN_INTERVAL_SECONDS", str(interval))
+    sleep.side_effect = lambda delay: now.__setitem__(0, now[0] + delay)
+    opener.open.side_effect = [http_error(503), text_response()]
+    with client.project_budget(deadline):
+        if expected is None:
+            with pytest.raises(client.LLMRequestError, match="time budget"):
+                client.llm("prompt")
+            opener.open.assert_called_once()
+            sleep.assert_not_called()
+        else:
+            assert client.llm("prompt") == "model reply"
+            sleep.assert_called_once_with(expected)

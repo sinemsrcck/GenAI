@@ -371,7 +371,7 @@ def test_llm_retry_reaches_project_callback(monkeypatch):
 
     retry = next(event for event in events if event["event"] == "retry")
     assert retry["stage"] == "Manager"
-    assert retry["attempt"] == 2 and retry["wait_seconds"] == 0.5
+    assert retry["attempt"] == 2 and retry["wait_seconds"] == 30.0
     assert retry["reason"] == "LLM endpoint returned HTTP 503."
     assert retry["message"] in result["logs"]
     assert "upstream secret" not in json.dumps([result["logs"], events])

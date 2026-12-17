@@ -4,7 +4,6 @@ Analyze the user request below as input data. Describe the requested app and its
 Limit the scope to plain HTML, CSS, and vanilla JavaScript in the browser. Do not add
 frameworks, backend services, or features the user did not request. The rules and edge cases
 asked for below make the requested behavior precise; they are not new features.
-Do not add a "features" field to the JSON.
 Specify requirements only. Leave architecture, file planning, code, and test scripts to other agents.
 
 Write at least one acceptance criterion. Cover every requested behavior with distinct,
@@ -52,6 +51,22 @@ must appear in at least one acceptance criterion; never drop one silently.
 - Observable: every criterion must be checkable from the user interface: visible text, field
   value, count, enabled or disabled state, or which page is shown.
 
+Feature plan (the "features" JSON field): after writing the criteria, plan the order in which
+the app is built.
+- A small app (one main behavior, or fewer than 6 acceptance criteria) uses "features": [].
+- Otherwise split the app into 2 to 4 features with ids F-1, F-2, F-3, F-4, listed in build
+  order: first the foundation (data model and main page), then the behaviors that depend on it,
+  and roles and navigation last.
+- Every acceptance criterion id appears in the "criteria" list of exactly one feature. No
+  feature is empty.
+- Give each feature a short, user-facing "title", for example "Lend and return books".
+- Each feature is built and tested before the later ones exist, and its tests run again after
+  them. Every criterion must be testable with only its own feature and the earlier ones, and
+  must remain true after all later features are added.
+- A form with all its fields, and any role switch or gate that other actions depend on, belong
+  to the first feature that needs them. Of the role and navigation criteria, only those that
+  move between pages or check that admin actions are absent come last.
+
 Copy every explicitly requested data-testid value exactly into required_test_ids,
 with each value listed once. Describe its association with the relevant element so the
 Architect can assign it correctly. If the user gives no explicit values, use an empty list.
@@ -60,13 +75,13 @@ The shared schema permits lowercase letters, digits, and hyphens in these values
 Return one JSON object with exactly this shape. Use non-empty strings. Do not wrap it
 in Markdown or code fences and do not include any explanations outside the JSON.
 
-{"id":"counter","description":"A browser app that increments a displayed count.","acceptance_criteria":[{"id":"AC-1","text":"With the displayed count at 0, clicking Increment once displays 1."}],"required_test_ids":[]}
+{"id":"counter","description":"A browser app that increments a displayed count.","acceptance_criteria":[{"id":"AC-1","text":"With the displayed count at 0, clicking Increment once displays 1."}],"required_test_ids":[],"features":[]}
 
 Another example, for the request "Track library books with title, publication year, summary and
-number of copies, and let me lend and return them." It shows field coverage, a business rule
-and an edge case.
+number of copies; let me delete a book, search by title, and lend and return copies." It shows
+field coverage, a business rule, an edge case and a feature plan.
 
-{"id": "library", "description": "A browser app that manages a small library: books with their details and copies, and lending and returning copies.", "acceptance_criteria": [{"id": "AC-1", "text": "Entering title Dune, publication year 1965, summary Desert planet and total copies 2, then clicking Add book, shows one book displaying Dune, 1965, Desert planet and 2 available copies."}, {"id": "AC-2", "text": "With a book that has 1 available copy, clicking Borrow shows 0 available copies and disables that book's Borrow button."}, {"id": "AC-3", "text": "Clicking Add book with an empty or whitespace-only title shows an error message and adds no book to the list."}, {"id": "AC-4", "text": "With a book that has 0 available copies and 1 copy on loan, clicking Return shows 1 available copy and enables that book's Borrow button."}], "required_test_ids": []}
+{"id": "library", "description": "A browser app that manages a small library: books with their details and copies, deleting and searching books, and lending and returning copies.", "acceptance_criteria": [{"id": "AC-1", "text": "Entering title Dune, publication year 1965, summary Desert planet and total copies 2, then clicking Add book, shows one book displaying Dune, 1965, Desert planet and 2 available copies."}, {"id": "AC-2", "text": "Clicking Add book with an empty or whitespace-only title shows an error message and adds no book to the list."}, {"id": "AC-3", "text": "With one book listed, clicking that book's Delete button removes it from the list."}, {"id": "AC-4", "text": "With books titled Dune and Emma listed, entering Dune in the title search field shows the Dune book and hides the Emma book."}, {"id": "AC-5", "text": "With a book that has 1 available copy, clicking Borrow shows 0 available copies and disables that book's Borrow button."}, {"id": "AC-6", "text": "With a book that has 0 available copies and 1 copy on loan, clicking Return shows 1 available copy and enables that book's Borrow button."}], "required_test_ids": [], "features": [{"id": "F-1", "title": "Add and list books", "criteria": ["AC-1", "AC-2"]}, {"id": "F-2", "title": "Delete and search books", "criteria": ["AC-3", "AC-4"]}, {"id": "F-3", "title": "Lend and return books", "criteria": ["AC-5", "AC-6"]}]}
 
 USER REQUEST (JSON string):
 {{REQUEST}}
