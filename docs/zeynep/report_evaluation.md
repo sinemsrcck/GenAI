@@ -135,8 +135,24 @@ necessary.
 - An earlier pilot on 7 December (Groq `openai/gpt-oss-120b`, older pipeline) favoured the single agent (7/9 against
   2/9). It used a different model and code version, so it is not mixed with these results.
 
-Next steps: a retry when the Manager gets an unusable answer, saving the requirements with every exported ZIP, and a
-higher rate limit so that more tasks and repeats can run on one day with one key.
+**Limits of the pipeline itself**, seen in the larger library runs (known limitations of the delivered version):
+
+- *The revision limit is two for the whole project, not per feature* (`DEFAULT_MAX_REVISIONS` in
+  `core/revision_policy.py`). If the first feature uses both revisions, the project stops and later features never
+  start. The first library run stopped this way.
+- *One error stops the whole project.* Each agent retries an invalid answer once, but if a stage still fails (for
+  example a Manager model error, a file outside the plan, or test cases that do not match the feature's criteria),
+  the run ends as failed. There is no resume from the last finished feature, and a stopped or failed run offers no
+  ZIP in the interface, only the result JSON.
+- *A wrong generated test uses up revisions.* Revision can change only app files, not test cases, and the pipeline
+  does not decide whether a failure is the app's fault or the test's. The no-progress check stops wasted attempts,
+  but it still ends the project.
+- *The Reviewer runs only after the last feature.* A high-severity issue found there uses the remaining revisions;
+  if none are left, the project stops.
+
+Next steps: a retry when the Manager gets an unusable answer, saving the requirements with every exported ZIP, a
+revision limit per feature with resume from the last finished feature, sending test faults back to QA instead of
+Revision, and a higher rate limit so that more tasks and repeats can run on one day with one key.
 
 ## How to reproduce
 
