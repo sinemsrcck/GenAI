@@ -136,7 +136,14 @@ def test_prompt_first_line_is_unchanged():
     "checkable from the user interface",
     "do not\n  invent error messages or rejection rules",
     "features the user did not request",
-    'Do not add a "features" field',
+    'uses "features": []',
+    "2 to 4 features with ids F-1, F-2",
+    "foundation (data model and main page)",
+    "roles and navigation last",
+    'exactly one feature. No\n  feature is empty',
+    'short, user-facing "title"',
+    "must remain true after all later features are added",
+    "belong\n  to the first feature that needs them",
     "displayed wherever users browse the records",
     "never narrow a requested capability",
     '"manage" means add, edit and delete',
@@ -163,8 +170,9 @@ def test_prompt_contains_coverage_rules(rule):
 def test_prompt_examples_are_valid_requirements():
     examples = [line for line in PROMPT.splitlines() if line.startswith('{"id"')]
     assert len(examples) == 2
-    for raw in examples:
-        assert "features" not in parse_response(raw)
+    counter, library = (parse_response(raw) for raw in examples)
+    assert counter["features"] == []
+    assert [feature["id"] for feature in library["features"]] == ["F-1", "F-2", "F-3"]
 
 
 def test_retry_sends_the_schema_error_and_succeeds(requirements):
@@ -187,16 +195,49 @@ def test_retry_detail_is_truncated(requirements):
     assert len(second) - len(first) < 1700
 
 
-@pytest.mark.parametrize("features", [
-    [{"id": "F-1", "title": "Count", "criteria": ["AC-1"]}],
-    [{"id": "F1"}],
-    "counter",
-])
-def test_features_are_rejected_and_retried(requirements, features):
-    invalid = json.dumps(requirements | {"features": features})
-    llm = Mock(side_effect=[invalid, json.dumps(requirements)])
-    assert ManagerAgent(llm).run("Build a counter.") == requirements
-    assert 'must not contain a "features" field' in llm.call_args.args[0]
+@pytest.fixture
+def planned(requirements):
+    requirements["acceptance_criteria"].append({"id": "AC-2", "text": "Click Reset and see 0."})
+    return requirements | {"features": [
+        {"id": "F-1", "title": "Count", "criteria": ["AC-1"]},
+        {"id": "F-2", "title": "Reset", "criteria": ["AC-2"]},
+    ]}
+
+
+def test_features_are_accepted(planned):
+    llm = Mock(return_value=json.dumps(planned))
+    assert ManagerAgent(llm).run("Build a counter.") == planned
+    llm.assert_called_once()
+
+
+def _feature(criteria, feature_id="F-1"):
+    return {"id": feature_id, "title": "Count", "criteria": criteria}
+
+
+INVALID_FEATURES = [
+    ([_feature(["AC-1"])], "without a feature"),
+    ([_feature(["AC-1", "AC-2"]), _feature(["AC-2"], "F-2")], "already belongs"),
+    ([_feature(["AC-1", "AC-2"], "F1")], "must match"),
+    ([_feature(["AC-1", "AC-9"])], "unknown acceptance criterion"),
+    ([_feature(["AC-1", "AC-2"]), _feature([], "F-2")], "features.1.criteria"),
+    ("counter", "features"),
+]
+
+
+@pytest.mark.parametrize("features,reason", INVALID_FEATURES)
+def test_invalid_features_are_retried_with_the_schema_error(planned, features, reason):
+    llm = Mock(side_effect=[json.dumps(planned | {"features": features}), json.dumps(planned)])
+    assert ManagerAgent(llm).run("Build a counter.") == planned
+    first, second = (call.args[0] for call in llm.call_args_list)
+    assert reason in second[len(first):]
+
+
+def test_two_invalid_feature_plans_raise(planned):
+    invalid = json.dumps(planned | {"features": [_feature(["AC-1"])]})
+    llm = Mock(return_value=invalid)
+    with pytest.raises(ManagerAgentError, match="still invalid after one retry"):
+        ManagerAgent(llm).run("Build a counter.")
+    assert llm.call_count == 2
 
 
 def test_empty_features_is_accepted(requirements):
