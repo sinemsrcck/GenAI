@@ -126,6 +126,14 @@ class TestPrompt(QAAgentTestBase):
         # Zehra's point: a missing/incomplete criteria_coverage entry must not box QA in.
         self.assertIn("criteria_coverage is a starting point, not an exhaustive list", self.prompt)
 
+    def test_prompt_warns_cases_do_not_share_a_session(self):
+        # Quizora's real finding: F-2's cases assumed F-1's registration/login was
+        # still in effect and clicked straight to a dashboard-only button, timing
+        # out every time - each case gets its own fresh, empty browser context.
+        self.assertIn("fresh, empty browser session", self.prompt)
+        self.assertIn("not even one from an earlier feature", self.prompt)
+        self.assertIn("create that state yourself with this case's own steps first", self.prompt)
+
     def test_prompt_sent_to_llm(self):
         llm = mock.Mock(return_value=response(self.valid_cases))
         QAAgent(llm).run(self.requirements, self.architecture)
