@@ -556,6 +556,47 @@ class TestUnstyledElements(unittest.TestCase):
             with self.subTest(css):
                 self.assertEqual(self.found(js, css), ["button.pick"])
 
+    def test_rule_must_fit_the_element(self):
+        js = "const row = document.createElement('div');\nrow.className = `entry ${ok ? 'good' : 'bad'}`;"
+        missing = ["div.entry.good.bad"]
+        cases = {  # css -> the rule styles the element
+            ".total.good { color: green }\n.total.bad { color: red }": False,  # same state names on another component
+            ".entry.good { color: green }": True,
+            ".good.entry { color: green }": True,
+            ".good { color: green }": True,
+            ".entry.open { color: green }": False,
+            "div.entry { padding: 1px }": True,
+            "li.entry { padding: 1px }": False,
+            ".list .entry { padding: 1px }": True,
+            ".list > .entry.bad { padding: 1px }": True,
+            ".total.good > .entry { padding: 1px }": True,
+            ".entry .title { padding: 1px }": False,  # these style what is inside or next to it
+            ".entry > p { padding: 1px }": False,
+            ".entry + .line { padding: 1px }": False,
+            ".total.good, .entry { padding: 1px }": True,
+            ".total.good, .line .bad.x { padding: 1px }": False,
+            ".entry:not(.total) { padding: 1px }": True,
+            ".total:not(.entry) { padding: 1px }": False,
+            ".entry:nth-child(2n + 1) { padding: 1px }": True,
+            ":is(.card, .entry):not(:is(.a, .b)) { padding: 1px }": True,
+            ":where(.card, .total).good { padding: 1px }": False,
+            ".entry:hover { padding: 1px }": True,
+            ".total.good:hover { padding: 1px }": False,
+            ".entry[data-kind='a, b c'] { padding: 1px }": True,
+            "#other.entry { padding: 1px }": False,
+            ".total { gap: 1px; &.good { color: green } }": False,
+            ".entry { &.good { color: green } }": True,
+            "@media (min-width: 1px) { .list { .entry { gap: 1px } } }": True,
+        }
+        for css, styled in cases.items():
+            with self.subTest(css):
+                self.assertEqual(self.found(js, css), [] if styled else missing)
+
+    def test_rule_must_fit_a_built_class_name(self):
+        js = "const row = document.createElement('div');\nrow.className = `badge level-${n}`;"
+        self.assertEqual(self.found(js, ".badge.level-1 { color: red }"), [])
+        self.assertEqual(self.found(js, ".chip.level-1 { color: red }"), ["div.badge"])
+
     def test_compared_values_are_no_classes(self):
         js = ("el.classList.toggle('hidden', view !== 'quiz');\nel.classList.toggle('active', 'home' === view);\n"
               "el.classList.add(kind === 'x' ? 'good' : 'bad');\nel.classList.replace('old', 'new');")
