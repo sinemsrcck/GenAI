@@ -1,5 +1,14 @@
 # Worklog – Zeynep Seray Uğur (Reviewer, Revision, Evaluation)
 
+## 2026-12-18 – Feature bazlı koşu sonuçlarını rapora hazırlama
+- **Sorun:** evaluation/ yalnızca compare.py'nin kendi koştuğu single/multi deneyini okuyordu. Streamlit'ten koşulan Quizora/Library gibi feature bazlı koşuların final_result.json'unu (feature testleri, regression, revision, süre) okuyan bir araç yoktu; sonuçlar elle özetleniyordu.
+- **Yapılan:** `evaluation/feature_runs.py` eklendi. Bir ya da birden çok final_result.json okuyup `evaluation/feature_results.csv` (koşu x feature satırı) ve `evaluation/charts/feature_summary.md` (koşu başına rapora yapıştırılacak tablo) yazıyor. Manager'ın planlayıp koşunun ulaşamadığı feature "not run" görünüyor; durma nedeni koşunun kendi logundan alınıyor. `--append` ile eski koşular korunuyor, aynı etiket yeniden verilirse yerine yazılıyor.
+- **Dosyalar:** evaluation/feature_runs.py, tests/test_feature_runs.py
+- **Commit / PR:** henüz commit edilmedi (dal: zeynep/feature-run-summary)
+- **Test:** tests/test_feature_runs.py: 7 passed. Tam suite: 962 passed, 2 skipped.
+- **Risk / not:** Mevcut evaluation dosyalarına dokunulmadı. Gerçek bir feature koşusunun JSON'uyla henüz denenmedi (makinede yok); testler son Quizora koşusunun şekliyle yazıldı.
+- **Limitation (rapor için):** Feature sonuçları için PNG grafik yok, yalnızca CSV ve markdown tablo.
+
 ## 2026-12-18 – Revision: eksik test ön koşulunu uygulama hatasından ayır
 - **Sorun:** Quizora koşusunda F-2'nin 4 testi kayıt/giriş yapmadan Start Quiz'e bastı; dashboard gizli olduğu için hepsi ilk adımda timeout aldı. Revision bunu uygulama hatası sandı, iki hakkı boşa harcadı (bir önceki koşuda da F-1'in 3 testini bozmuştu).
 - **Yapılan:** `setup_gap_hint` eklendi: başarısız adım timeout ise, öncesinde sayfayı değiştiren adım (click/fill/select/check/uncheck/press/hover) yoksa ve o data-testid uygulamada varsa, FAILING TEST STEPS'te adımın altına "note: possible missing test setup" notu yazılıyor. Prompt'un 13. kuralına ek: her case boş localStorage ile yeni tarayıcıda başlar; kayıt/giriş/veri adımını atlayan test eksik kurulumludur, gizli ekranı göstermek, girişi atlamak ya da veri eklemek için uygulama değiştirilmez.
