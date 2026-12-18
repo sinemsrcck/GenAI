@@ -529,6 +529,23 @@ document.body.append(card);"""
             self.assertEqual(self.polish(before=before), before)
         self.assertNotIn("style.css", self.llm.requested)
 
+    def test_rule_of_another_component_with_the_same_state_is_not_enough(self):
+        script = CATALOG + ("\nconst entry = document.createElement('div');\nentry.className = `entry ${ok ? 'good' : 'bad'}`;"
+                            "\ndocument.body.append(entry);")
+        sheet = CSS_2 + "\n.total.good { color: green; }\n.total.bad { color: red; }"
+        before = [dict(f, content={"catalog.js": script, "style.css": sheet}.get(f["path"], f["content"])) for f in self.before]
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            files = self.polish(no_change("style.css"), no_change("style.css"), before=before)
+        self.assertEqual(files, before)  # still no error and no third call
+        self.assertEqual(self.llm.requested.count("style.css"), 2)
+        self.assertIn("No stylesheet styles div.entry.good.bad", self.llm.prompts[-1])
+        self.assertIn("existing file kept with 1 unconfirmed finding(s)", logs.output[0])
+        fixed = sheet + "\n.entry { padding: 1rem; }"
+        with self.assertNoLogs("agents.file_generation", "WARNING"):
+            files = self.polish(file_answer("style.css", fixed), before=before)
+        self.assertEqual(content_of(files, "style.css"), fixed)
+        self.assertEqual(self.llm.requested.count("style.css"), 1)
+
     def two_sheets(self, base, extra):
         """The same app with a second stylesheet on index.html, which is written after style.css."""
         self.architecture["files"].append({"path": "cards.css", "purpose": "Cards", "depends_on": ["index.html", "style.css"]})

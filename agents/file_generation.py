@@ -628,6 +628,41 @@ def _tag_styles(css: str) -> set:
     return tags
 
 
+def _class_targets(css: str) -> set:
+    """(tag, id, classes) of the element that each selector with a class styles: its last part.
+
+    ``.list .row.done:hover`` styles an element with both row and done, not the list. Whether the element
+    really is inside the list is unknown here, so the parts before the last one are ignored.
+    """
+    targets = set()
+    for context, selector, _ in _css_rules(css):
+        parent = ""
+        for part in [c for c in context if not c.startswith("@")] + [selector]:  # nested rules: "&.done"
+            parent = part.replace("&", f":is({parent})") if parent else part
+        waiting = [re.sub(r"\[[^\]]*\]", "", parent)]
+        while waiting:
+            text = waiting.pop()
+            call = re.search(r":([\w-]+)\(([^()]*)\)", text)
+            if call:  # :is(.a, .b) stands for each of them; :not(...), :nth-child(...) name no class of the element
+                options = call.group(2).split(",") if call.group(1) in ("is", "where") else [""]
+                waiting += [text[:call.start()] + option.strip() + text[call.end():] for option in options]
+                continue
+            for part in text.split(","):
+                last = re.split(r"[\s>+~]+", part.strip())[-1]
+                classes = frozenset(re.findall(r"\.([A-Za-z_][\w-]*)", last))
+                if classes:
+                    tag, element_id = re.match(r"[A-Za-z][\w-]*", last), re.search(r"#([\w-]+)", last)
+                    targets.add((tag.group().lower() if tag else "", element_id.group(1) if element_id else "", classes))
+    return targets
+
+
+def _is_styled(tag: str, element_id: str, classes: list, targets: set) -> bool:
+    """Whether one of the ``targets`` fits the element, which needs all classes of that selector part."""
+    built = tuple(c for c in classes if c[-1] in "-_")  # "badge-" + kind: any .badge-... may be the one
+    return any(t in ("", tag) and i in ("", element_id) and all(c in classes or (built and c.startswith(built)) for c in wanted)
+               for t, i, wanted in targets)
+
+
 def _dynamic_elements(code: str):
     """Yield (tag, classes, element id, nested) for elements with a literal class that a script creates.
 
@@ -666,31 +701,31 @@ def unstyled_elements(scripts: Iterable[str], css: str) -> list:
     """
     styled = file_interface("all.css", css).classes
     css_ids = set(re.findall(r"#([A-Za-z_][\w-]*)", re.sub(r"/\*.*?\*/|\{[^{}]*\}", " ", css, flags=re.DOTALL)))
-    tags = _tag_styles(css)
+    tags, targets = _tag_styles(css), _class_targets(css)
     code = "\n".join(scripts)
     looked_up = {c for _, s in _JS_SELECTOR.findall(code) for c in re.findall(r"\.([A-Za-z_][\w-]*)", s)}
     looked_up |= {c for names in re.findall(rf"(?:classList\.contains|getElementsByClassName)\(\s*{_Q}([^\"'`]*)", code)
                   for c in names.split()}
     found, listed = {}, set()
 
-    def is_candidate(name):
-        return name not in styled and not name.startswith("js-") and name[-1] not in "-_"
+    def may_need_style(name):
+        return not name.startswith("js-") and name[-1] not in "-_"
 
     for script in scripts:
         for tag, classes, element_id, nested in _dynamic_elements(script):
             control = tag in _CONTROL_TAGS
             if tag in tags or element_id in css_ids or (not control and (nested or tag in _TEXT_TAGS)):
                 continue
-            # "badge-" + kind: any rule for .badge-... may be the one.
-            if any(c in styled or (c[-1] in "-_" and any(s.startswith(c) for s in styled)) for c in classes):
+            # Not just any rule with one of its names: ".count.correct" does not style an "item correct".
+            if _is_styled(tag, element_id, classes, targets):
                 continue
-            names = [c for c in classes if is_candidate(c)]
+            names = [c for c in classes if may_need_style(c)]
             if names and (control or not set(names) <= looked_up):
                 found[".".join([tag, *names])] = None
                 listed.update(names)
     for script in scripts:
         for name in sorted(_switched_classes(script, ("add", "toggle", "replace"))):
-            if is_candidate(name) and name not in looked_up | listed:
+            if may_need_style(name) and name not in styled | looked_up | listed:
                 found[f".{name}"] = None
     return list(found)
 
