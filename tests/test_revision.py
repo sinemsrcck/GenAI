@@ -160,9 +160,12 @@ class TestSuccessfulRevision(RevisionAgentTestBase):
     def test_no_change_in_the_retry_keeps_a_usable_fix(self):
         fixed = FIXED_APP_JS + "\ndocument.getElementById('maybe');"
         llm = FakeLLM({"index.html": None, "app.js": [fixed, None]})
-        with self.assertLogs("agents.file_generation", "WARNING"):
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
             result = self.run_agent(llm)
         self.assertEqual(llm.requested, ["index.html", "app.js", "app.js"])
+        self.assertIn("app.js: accepted with 1 unconfirmed finding(s)", logs.output[0])
+        self.assertNotIn("If you answer NO CHANGE now", llm.prompts[1])
+        self.assertIn("If you answer NO CHANGE now, your previous version is kept", llm.prompts[2])
         self.assertEqual(result["changed_paths"], ["app.js"])
         self.assertEqual(result["files"][2]["content"], fixed)
 
