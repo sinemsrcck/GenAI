@@ -1,5 +1,14 @@
 # Worklog – Zeynep Seray Uğur (Reviewer, Revision, Evaluation)
 
+## 2026-12-18 – Revision: eksik test ön koşulunu uygulama hatasından ayır
+- **Sorun:** Quizora koşusunda F-2'nin 4 testi kayıt/giriş yapmadan Start Quiz'e bastı; dashboard gizli olduğu için hepsi ilk adımda timeout aldı. Revision bunu uygulama hatası sandı, iki hakkı boşa harcadı (bir önceki koşuda da F-1'in 3 testini bozmuştu).
+- **Yapılan:** `setup_gap_hint` eklendi: başarısız adım timeout ise, öncesinde sayfayı değiştiren adım (click/fill/select/check/uncheck/press/hover) yoksa ve o data-testid uygulamada varsa, FAILING TEST STEPS'te adımın altına "note: possible missing test setup" notu yazılıyor. Prompt'un 13. kuralına ek: her case boş localStorage ile yeni tarayıcıda başlar; kayıt/giriş/veri adımını atlayan test eksik kurulumludur, gizli ekranı göstermek, girişi atlamak ya da veri eklemek için uygulama değiştirilmez.
+- **Dosyalar:** agents/revision.py, prompts/revision.txt, tests/test_revision.py
+- **Commit / PR:** henüz commit edilmedi (dal: zeynep/revision-precondition-triage)
+- **Test:** tests/test_revision.py: 47 passed (7 yeni test). Tam suite: 955 passed, 2 skipped.
+- **Risk / not:** Kod değiştirilmiyor, yalnızca prompt'a not ve kural ekleniyor; hedef dosya seçimi, orchestrator ve revision_policy aynı. Gereksinim "bu öğe sayfa açılınca görünür" diyorsa model yine düzeltebilir. Gerçek LLM ile canlı koşuda denenmedi.
+- **Limitation (rapor için):** Revision eksik kurulumlu testi düzeltemez (QA'ya geri göndermiyor); yalnızca uygulamayı bozmamak için temkinli davranır, asıl çözüm İrem'in QA kuralı.
+
 ## 2026-12-18 – Test raporuna JS/konsol hataları
 - **Sorun:** Runner, sayfadaki yakalanmamış JS hatalarını ve `console.error` çıktısını hiç dinlemiyordu. Revision sadece "hangi assertion düştü"yü görüyor, sayfanın neden bozulduğunu (ör. `x is not defined`) göremiyordu.
 - **Yapılan:** `testing/runner.py` her case'te `pageerror` ve `console` (sadece error) olaylarını topluyor. Başarısız case'in `errors[]` kaydına `console_errors` ekleniyor (en çok 5, her biri ≤300 karakter, tekrarsız; hata yoksa alan yok). JS hatası tek başına case'i düşürmüyor. `TestError` şemasına opsiyonel `console_errors` eklendi, `docs/contracts.md` güncellendi. Revision test raporunu JSON olarak gördüğü için alan prompta kendiliğinden giriyor.
