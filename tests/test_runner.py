@@ -812,5 +812,51 @@ class TestOptionTextPlacement(unittest.TestCase):
         self.assertEqual(case["status"], "passed", case["message"])
 
 
+DISABLED_HTML = """<!DOCTYPE html>
+<html><body>
+<button data-testid="submit-btn" disabled>Submit</button>
+<input data-testid="locked-input" disabled>
+<input type="checkbox" data-testid="locked-check" disabled>
+<a data-testid="nav-link" hidden>Dashboard</a>
+</body></html>
+"""
+
+DISABLED_FILES = [{"path": "index.html", "content": DISABLED_HTML}]
+
+
+class TestActionTimesOutOnHiddenOrDisabled(unittest.TestCase):
+    """Self-audit, prompted by the AC-8 finding (clicking a hidden nav link instead of
+    asserting its absence): the same false-alarm timeout happens for a *disabled*
+    control, since Playwright's click()/fill()/check() also wait for actionability.
+    prompts/qa.txt rule 13 now names assert_disabled for this case too."""
+
+    def run_case(self, steps):
+        case = {"id": "TC-1", "criterion_id": "AC-1", "description": "d", "steps": steps}
+        return runner().run(DISABLED_FILES, [case])
+
+    def test_clicking_a_disabled_button_times_out(self):
+        report = self.run_case([{"op": "click", "test_id": "submit-btn"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("timed out", report["cases"][0]["message"])
+
+    def test_filling_a_disabled_input_times_out(self):
+        report = self.run_case([{"op": "fill", "test_id": "locked-input", "value": "x"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("timed out", report["cases"][0]["message"])
+
+    def test_checking_a_disabled_checkbox_times_out(self):
+        report = self.run_case([{"op": "check", "test_id": "locked-check"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("timed out", report["cases"][0]["message"])
+
+    def test_assert_disabled_is_the_correct_check_instead(self):
+        report = self.run_case([{"op": "assert_disabled", "test_id": "submit-btn"}])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_assert_hidden_is_the_correct_check_for_a_hidden_link(self):
+        report = self.run_case([{"op": "assert_hidden", "test_id": "nav-link"}])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+
 if __name__ == "__main__":
     unittest.main()
