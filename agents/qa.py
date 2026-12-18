@@ -348,6 +348,43 @@ def parse_response(raw: str, requirements: dict, architecture: dict) -> list:
     return result
 
 
+# A fixed, safe taxonomy for a QAAgentError's message: (category, detail, distinctive substrings).
+# Checked in order, most specific first. Every entry's detail is a fixed sentence, never built from
+# the exception text, so nothing model-authored (a test_id, case id, or raw LLM text) is echoed.
+_QA_ERROR_CATEGORIES = (
+    ("self_scoped_within", "A step scoped \"within\" a container to its own test_id.",
+     ("within.test_id must not be the same as",)),
+    ("wrong_page", "A step used a test_id restricted to a page the case had not navigated to.",
+     ("architecture.pages only lists on",)),
+    ("unknown_test_id", "A step referenced a test_id the architecture does not define.",
+     ("uses an unknown test id",)),
+    ("unknown_criterion_id", "A case referenced an acceptance criterion id that does not exist.",
+     ("has an unknown criterion_id",)),
+    ("missing_criterion_coverage", "At least one acceptance criterion has no test case.",
+     ("No test case covers acceptance criteria",)),
+    ("invalid_json", "The response was not the expected JSON.",
+     ("is not valid JSON", "nested too deeply", "duplicate key", "must be a string, got")),
+)
+
+
+def qa_error_category(exc: QAAgentError) -> tuple[str, str]:
+    """Classify a QAAgentError into a safe ``(category, detail)`` pair for logging/events.
+
+    Falls back to a step-shape or case-shape bucket using the validator's own message
+    prefixes (" step[" / "cases["), then to a generic category - so a new validation
+    message added later still lands somewhere reasonable without updating this table.
+    """
+    message = str(exc)
+    for category, detail, patterns in _QA_ERROR_CATEGORIES:
+        if any(p in message for p in patterns):
+            return category, detail
+    if " step[" in message:
+        return "invalid_step", "A test step was malformed (missing, extra, or wrong-typed field)."
+    if "cases[" in message or "'cases'" in message:
+        return "invalid_shape", "The case list did not match the expected shape."
+    return "qa_validation", "QA's output failed a validation check."
+
+
 class QAAgent:
     def __init__(self, llm: LLMCallable, prompt_template: Optional[str] = None):
         self.llm = llm
