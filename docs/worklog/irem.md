@@ -1,3 +1,12 @@
+## 2026-12-18 – QAAgentError için güvenli alt-kategoriler
+- **Sorun:** Sinem'in Athena Library bulgusu: QA Agent F-1'de failed oldu ama `core/orchestrator.py`'deki `_safe_stage_error` şema dışı her hatayı aynı genel "stage_failure" mesajına indiriyor — gerçek sebep (geçersiz JSON mı, bilinmeyen test_id mi, eksik kriter kapsamı mı, self-scoped within mi) loglardan ayırt edilemiyor.
+- **Yapılan:** `agents/qa.py`'ye `qa_error_category(exc)` eklendi: mesajı sabit, güvenli bir `(category, detail)` çiftine sınıflandırıyor (self_scoped_within, wrong_page, unknown_test_id, unknown_criterion_id, missing_criterion_coverage, invalid_json, + " step["/"cases[" önekine dayanan invalid_step/invalid_shape yedek kovaları). `detail` her zaman sabit bir cümle, hiçbir zaman exception metninden kurulmuyor — model tarafından üretilmiş hiçbir id/metin sızmıyor.
+- **Dosyalar:** `agents/qa.py`, `tests/test_qa.py` (`TestQAErrorCategory`, 9 test)
+- **Commit / PR:** 39c31dd / ? (branch `irem/qa-error-categories`, henüz PR açılmadı — `core/orchestrator.py`'ye bağlanması Ceren'in işi)
+- **Test:** `pytest -q` tam suite: 1029 passed, 2 skipped, 0 failed.
+- **Risk / not:** Yok; bu PR sadece sınıflandırıcıyı ekliyor, orchestrator'a henüz bağlanmadı.
+- **Limitation (rapor için):** -
+
 ## 2026-12-18 – Demo suite süre bütçesi ölçeklendi
 - **Sorun:** Seray'ın bulgusu: `TEST_SUITE_SECONDS_PER_CASE` varsayılan 0 (kapalı), tarayıcı suite bütçesi sabit 120s — kümülatif regresyon case'leri F-3/F-4'e kadar büyüdükçe (ve kural 12 her case'i kendi kaydını yaptığı için yavaşlattığı için) bütçe dolup `core/orchestrator.py`'nin anında `_StopProject("Browser test suite time budget reached.")` atmasına yol açabiliyordu — Seray'ın orchestrator seviyesindeki "tek şey bütün projeyi durduruyor" bulgusunun başka bir boyutu.
 - **Yapılan:** `setup_demo.sh` ve `setup_demo.ps1`'e `TEST_SUITE_SECONDS_PER_CASE=10` eklendi, `PROJECT_TIMEOUT_SECONDS=1800`'ün yanına. Kod değişikliği yok, sadece demo ortam değişkeni.
