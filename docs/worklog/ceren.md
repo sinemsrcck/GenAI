@@ -1,3 +1,12 @@
+## 2026-12-18 – Ara feature no-progress sonrasında final doğrulama
+- **Sorun:** Quizora F1'de çözülemeyen bir test nedeniyle durdu ve kalan feature'lar ile final Reviewer çalışmadı.
+- **Yapılan:** Ara feature'da no-progress doğrulanırsa çözülemeyen testler kimlikleri ve nedenle kaydedilir. Sonraki ara koşular bu testleri çalıştırmaz. Final koşusu orijinal test listesinin tamamını çalıştırır ve Reviewer onayı ister.
+- **Dosyalar:** `core/orchestrator.py`, `tests/test_orchestrator.py`, `docs/orchestration.md`, `docs/worklog/ceren.md`.
+- **Commit / PR:** Henüz commit edilmedi.
+- **Test:** 209 odaklı test geçti. `STREAMLIT_GLOBAL_DEVELOPMENT_MODE=false` ile tam pakette 1017 test ve 263 alt test geçti, 2 test atlandı.
+- **Risk / not:** Ertelenen bir test gerçek uygulama hatasını gösterebilir. Hata finalde sürerse proje başarıyla tamamlanmaz.
+- **Limitation (rapor için):** Quizora canlı LLM ile yeniden çalıştırılmadı.
+
 ## 2026-12-18 – Final Reviewer için ek revizyon
 - **Sorun:** Quizora'da iki normal revizyon kullanıldıktan sonra tüm kümülatif testler geçse de final Reviewer bulgusu açık kaldı.
 - **Yapılan:** Feature akışının final aşamasında tüm testler geçtiğinde Reviewer için üçüncü revizyon hakkı eklendi. Ek revizyon log ve callback üzerinden bildirilir, ardından kümülatif testler ve Reviewer yeniden çalışır.
