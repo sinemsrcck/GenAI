@@ -1,3 +1,35 @@
+## 2026-12-18 – Self-scoping "within" kuralı şema seviyesinde de uygulanıyor
+- **Sorun:** Kendi alanımı (QA/TestRunner) teslim öncesi baştan taradım. `agents/qa.py._validate_step` zaten `within.test_id == test_id`'yi reddediyordu (daha önceki bir bulgu, gerçek bir koşuda iki revizyon hakkını yakmıştı), ama `core/orchestrator.py` ayrıca `validate_output("test_cases", ...)` ile QA çıktısını şema seviyesinde de doğruluyor — `core/schemas.py`'deki `TestStep` bu kuralı hiç uygulamıyordu. Yani `agents/qa.py`'deki kontrol bir şekilde bozulsa/regresyona uğrasa, ikinci bir savunma katmanı yoktu.
+- **Yapılan:** `TestStep`'in mevcut `before`-validator'ına aynı kontrol eklendi (`within.test_id == test_id` reddediliyor), `agents/qa.py` ile aynı hata mesajı mantığı.
+- **Dosyalar:** `core/schemas.py`, `tests/test_schemas.py`
+- **Commit / PR:** ee5af70 / ? (branch `irem/schema-reject-self-scoped-within`, henüz PR açılmadı — `core/schemas.py` Zehra'nın dosyası, onayını bekliyorum)
+- **Test:** `pytest -q` tam suite: 944 passed, 2 skipped, 0 failed.
+- **Risk / not:** Yok, sadece ek bir doğrulama katmanı; var olan davranışı değiştirmiyor.
+- **Limitation (rapor için):** -
+
+## 2026-12-18 – QA, görünürlük yerine gerçek içeriği kontrol etmeli
+- **Sorun:** Gerçek koşuda (Quizora) F-1:TC-2 (AC-2) ve F-1:TC-6 (AC-6), hoş geldin başlığının kişiselleştirilmiş metni ("alex" / "Alex Smith") gerçekten gösterip göstermediğini hiç kontrol etmiyordu — sadece `assert_visible welcome-header` ve input'un kendi `assert_value`'su vardı. Fatma'nın bulgusu: başlık yanlış/eski bir metin gösterse bile bu testler geçerdi.
+- **Yapılan:**
+  - `prompts/qa.txt`'nin kural 6'sına yeni bir madde eklendi: bir değer sayfada başka, özet niteliğinde bir yerde de (başlık, profil kartı, dashboard kutusu) gösteriliyorsa, orada da gerçek içerik assertion'ı (`assert_text`/`assert_any_text`/`assert_value`) gerekir — `assert_visible` yeterli değildir; kriter birden fazla yer adlandırıyorsa hepsinde kontrol şart.
+  - Gerçek tarayıcıda bağımsız doğruladım: "Welcome back!" gibi kişiselleştirilmemiş ama görünür bir metin yazan kasıtlı buggy bir sayfa kurdum — `assert_visible`-only case geçti (bug'ı yakalamadı), `assert_any_text` ile içerik kontrolü doğru şekilde düştü.
+- **Dosyalar:** `prompts/qa.txt`, `tests/test_qa.py`
+- **Commit / PR:** 30dc852 / #78 (merge edildi)
+- **Test:** `pytest -q` tam suite: 942 passed, 2 skipped, 0 failed.
+- **Risk / not:** Yok, sadece prompt metni.
+- **Limitation (rapor için):** Quizora'nın bu spesifik koşusunu geriye dönük düzeltmiyor; AC-2'deki asıl eksiklik model uyumu (mevcut kural 6'ya zaten tam uymamış), yeni madde gelecekteki koşularda daha net bir hatırlatma.
+
+## 2026-12-18 – QA'ya case'lerin oturum paylaşmadığı hatırlatıldı
+- **Sorun:** Gerçek koşuda (Quizora) F-2'nin 4 case'i de ilk adımda doğrudan `start-quiz-btn`'e tıklıyordu — bu buton sadece giriş yapılmış dashboard'da var, ama F-1'in kayıt/giriş case'i ayrı bir browser context'inde çalıştığı için F-2'ye hiç taşınmıyor. Hepsi step[0]'da timeout aldı, 2 revizyon hakkı da boşa gitti, F-3 hiç başlamadı.
+- **Yapılan:**
+  - `prompts/qa.txt`'e kural 12 eklendi: her case kendi oturumunu (kayıt/giriş, gereken veri) kendi adımlarıyla kurmalı, başka bir case'in (hatta önceki bir feature'ın) bunu yaptığını varsaymamalı.
+  - `testing/runner.py`'nin kendi docstring'i zaten "each case runs in its own fresh browser context" diyordu, ama bu bilgi QA'nın okuduğu prompt'ta hiç yoktu — kök neden buydu.
+  - Kendi `TestRunner`'ımla bağımsız tekrar ürettim: F-1 benzeri bir case geçiyor, F-2 benzeri "oturumu varsayan" bir case gerçek hatayla (`step[0] (click) timed out`) birebir aynı şekilde düşüyor, kendi kaydını yapan versiyon geçiyor.
+- **Dosyalar:** `prompts/qa.txt`, `tests/test_qa.py`
+- **Commit / PR:** ead8b7c / #76 (merge edildi)
+- **Test:** `pytest -q` tam suite: 941 passed, 2 skipped, 0 failed.
+- **Risk / not:** Yok, sadece prompt metni.
+- **Limitation (rapor için):** Bu kural gelecekteki QA üretimini iyileştirir; Quizora'nın bu spesifik koşusunu geriye dönük düzeltmiyor (yeni ücretli koşu yapılmadı).
+
 ## 2026-12-17 – Kök README eklendi
 - **Sorun:** Repoda kök `README.md` yoktu; proje özeti, ajan listesi, kurulum ve test çalıştırma adımları hiçbir yerde toplu değildi (Seray'ın bulgusu).
 - **Yapılan:**
