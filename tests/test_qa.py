@@ -12,6 +12,7 @@ from agents.qa import (
     build_prompt,
     load_prompt_template,
     parse_response,
+    qa_error_category,
 )
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "qa"
@@ -520,6 +521,64 @@ class TestErrorWrapping(QAAgentTestBase):
             with self.assertRaises(QAAgentError) as ctx:
                 load_prompt_template(bad)
         self.assertIsInstance(ctx.exception.__cause__, UnicodeDecodeError)
+
+
+class TestQAErrorCategory(QAAgentTestBase):
+    """Safe sub-categories for QAAgentError (Sinem's Athena Library finding: the
+    orchestrator folds every non-schema QA failure into one generic "stage_failure"
+    message, so a real run's exact cause cannot be told apart from the logs)."""
+
+    def category_for(self, raw):
+        with self.assertRaises(QAAgentError) as ctx:
+            self.run_agent(raw)
+        return qa_error_category(ctx.exception)
+
+    def test_invalid_json(self):
+        self.assertEqual(self.category_for("not json")[0], "invalid_json")
+        self.assertEqual(self.category_for('{"cases": [{"id": "A"}]}' * 2)[0], "invalid_json")  # dup top-level
+
+    def test_unknown_test_id(self):
+        case = dict(self.valid_cases[0])
+        case["steps"] = [{"op": "assert_visible", "test_id": "not-a-real-id"}]
+        self.assertEqual(self.category_for(response([case]))[0], "unknown_test_id")
+
+    def test_unknown_criterion_id(self):
+        case = dict(self.valid_cases[0], criterion_id="AC-999")
+        self.assertEqual(self.category_for(response([case]))[0], "unknown_criterion_id")
+
+    def test_missing_criterion_coverage(self):
+        # Only ever reached if every case is otherwise valid but one criterion id is
+        # never used - built from the fixture minus whichever case covers the last one.
+        covered = {c["criterion_id"] for c in self.valid_cases[:-1]}
+        all_ids = {c["id"] for c in self.requirements["acceptance_criteria"]}
+        if covered >= all_ids:
+            self.skipTest("fixture's first N-1 cases already cover every criterion")
+        self.assertEqual(self.category_for(response(self.valid_cases[:-1]))[0], "missing_criterion_coverage")
+
+    def test_self_scoped_within(self):
+        case = dict(self.valid_cases[0])
+        tid = self.valid_cases[0]["steps"][0]["test_id"]
+        case["steps"] = [{"op": "click", "test_id": tid, "within": {"test_id": tid, "has_text": "x"}}]
+        self.assertEqual(self.category_for(response([case]))[0], "self_scoped_within")
+
+    def test_invalid_step_fallback(self):
+        case = dict(self.valid_cases[0])
+        case["steps"] = [{"op": "not-a-real-op"}]
+        self.assertEqual(self.category_for(response([case]))[0], "invalid_step")
+
+    def test_invalid_shape_fallback(self):
+        self.assertEqual(self.category_for(json.dumps({"cases": []}))[0], "invalid_shape")
+
+    def test_unknown_message_still_gets_a_safe_bucket(self):
+        # Simulates a future validation message this table does not know about yet.
+        category, detail = qa_error_category(QAAgentError("a brand new kind of problem"))
+        self.assertEqual(category, "qa_validation")
+        self.assertTrue(detail)
+
+    def test_detail_never_echoes_the_raw_message(self):
+        # The point of a fixed detail sentence: no model-authored id or text leaks through.
+        category, detail = self.category_for(response([dict(self.valid_cases[0], criterion_id="AC-999")]))
+        self.assertNotIn("AC-999", detail)
 
 
 class TestDuplicateJsonKeys(QAAgentTestBase):
