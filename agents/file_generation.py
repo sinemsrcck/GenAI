@@ -186,8 +186,9 @@ def generate_file(
     An answer that was cut off (no end marker, or LLMTruncatedResponseError) is an invalid answer: it
     uses this same retry, with a request for shorter code.
 
-    Returns None only for a NO CHANGE answer with ``allow_no_change=True``. An LLM call that fails is
-    never retried here; its exception is kept as ``__cause__``.
+    Returns None only for a NO CHANGE answer with ``allow_no_change=True``: the caller keeps its old file.
+    NO CHANGE as the retry's answer keeps a first version that has no required findings instead. An LLM
+    call that fails is never retried here; its exception is kept as ``__cause__``.
     """
     usable = []  # (number of findings, content) of answers without required findings
     problems = []
@@ -209,6 +210,11 @@ def generate_file(
             raise
         else:
             if content is None:
+                if usable:
+                    break  # "no change" to the first version, not to the old file
+                if problems and last_error is None:
+                    _logger.warning("%s: the retry answered NO CHANGE; the rejected version is dropped: %s",
+                                    path, problems[0])
                 return None
             findings = list(check(content)) if check is not None else []
             if not findings:

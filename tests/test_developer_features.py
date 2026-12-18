@@ -216,6 +216,18 @@ class TestFeatures(CatalogBase):
         for path in ("store.js", "catalog.js", "admin.js"):
             self.assertIn("If the app has several users or accounts", self.prompt(path))
 
+    def test_option_text_rule_reaches_every_feature(self):
+        rule = "put the id on the element whose whole text is exactly that option's text"
+        before = self.first()
+        for path in ("index.html", "store.js", "catalog.js"):
+            self.assertIn(rule, self.prompt(path))
+        self.assertNotIn(rule, self.prompt("style.css"))
+        self.run_turn(TURN_2, {"store.js": [no_change("store.js")], "catalog.js": [no_change("catalog.js")]},
+                      files=before, feature="F-2")
+        for path in ("index.html", "admin.html", "store.js", "catalog.js", "admin.js"):
+            self.assertIn(rule, self.prompt(path))
+        self.assertNotIn(rule, self.prompt("style.css"))
+
     def test_criteria_hidden_from_an_earlier_feature_arrive_unchanged_in_their_own(self):
         fixed = ('The form offers exactly these sizes, in this order: "Größe S", "M (½)", \'L\', 10.50, {{FILE_PATH}}; '
                  "total = net * 1.18 \\ rounded to 2 digits.\nDefault: M (½).")
@@ -295,6 +307,36 @@ class TestFeatures(CatalogBase):
         self.run_turn(TURN_2, {"catalog.js": [file_answer("catalog.js", CATALOG[:120] + "\n// 'product-item'")]},
                       files=before, feature="F-2")
         self.assertIn("much shorter", self.llm.prompts[self.llm.requested.index("catalog.js") + 1])
+
+    def test_no_change_in_the_retry_keeps_the_new_code(self):
+        new = CATALOG + "\nfunction added() { document.getElementById('maybe'); }"
+        special = {"catalog.js": [file_answer("catalog.js", new), no_change("catalog.js")]}
+        before = self.first()
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            files = self.run_turn(TURN_2, special, files=before, feature="F-2")
+        self.assertEqual(content_of(files, "catalog.js"), new)
+        self.assertEqual(self.llm.requested.count("catalog.js"), 2)
+        self.assertIn("'maybe'", logs.output[0])
+
+    def test_no_change_in_the_retry_falls_back_to_a_valid_existing_file(self):
+        broken = CATALOG.replace("'product-item'", "'item'") + "\n// more"
+        special = {"catalog.js": [file_answer("catalog.js", broken), no_change("catalog.js")]}
+        before = self.first()
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            files = self.run_turn(TURN_2, special, files=before, feature="F-2")
+        self.assertEqual(content_of(files, "catalog.js"), CATALOG)
+        self.assertIn("rejected version is dropped", logs.output[0])
+        self.assertIn('data-testid="product-item"', logs.output[0])
+
+    def test_no_change_in_the_retry_fails_if_the_existing_file_is_not_enough(self):
+        before = self.first()  # index.html has no navigation yet, which F-2 requires
+        snapshot = copy.deepcopy(before)
+        broken = INDEX_2.replace(' data-testid="category-filter"', "")
+        special = {"index.html": [file_answer("index.html", broken), no_change("index.html")]}
+        error = self.fails("index.html: output was still invalid", TURN_2, special, files=before, feature="F-2")
+        self.assertEqual(error.failed_path, "index.html")
+        self.assertEqual(self.llm.requested, ["index.html", "index.html"])
+        self.assertEqual(before, snapshot)
 
     def test_known_unconfirmed_finding_costs_no_retry_in_every_turn(self):
         before = [dict(f, content=f["content"] + "\ndocument.getElementById('maybe');") if f["path"] == "catalog.js" else f

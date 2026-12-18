@@ -4,6 +4,28 @@ Rol: Developer Agent, başlangıçtaki Revision Agent, ilgili test, entegrasyon 
 Git kimliği: `sinemsrcck` (commit'ler) / `Sinem Sarıçiçek` (PR merge'leri).
 Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından veya yerel oturum kayıtlarından alınmıştır; kaynağı bulunamayan alanlar "?" ile işaretlidir.
 
+## 2026-12-18 – Retry'da NO CHANGE kod kaybı (B1) ve has_text uyumlu seçenek metinleri (R1), sayı formatı uyumu (N1)
+
+- **Sorun:**
+  - **B1:** İlk yanıttaki kod kullanılabilir olup yalnızca zorunlu olmayan bir bulgu içerdiğinde model retry'da NO CHANGE derse, yanıt "eski dosya değişmesin" sayılıyor ve geçerli yeni kod kayboluyordu.
+  - **R1:** Prompt'lar, aynı data-testid'yi paylaşan seçeneklerde ID'nin hangi elemana konacağını söylemiyordu. ID metni olmayan input'a ya da önek içeren bir label'a konursa QA'nın `has_text` adımı seçeneği bulamıyordu.
+  - **N1:** PR #79 ile Manager sayıları ekrandaki biçimiyle (80%, 2 of 5) yazıyor; Developer prompt'u ise "yalnızca sayı, etiket veya birim olmadan" istiyordu. QA `80%` beklerken eleman `80` gösterebilirdi. Çelişki PR #79 incelemesinde bulundu; bu yüzden düşen bir test görülmedi.
+- **Yapılan:**
+  - **B1:** Retry'da NO CHANGE gelirse zorunlu bulgusu olmayan ilk sürüm korunuyor. Zorunlu bulgu içeren kod hiçbir zaman kabul edilmiyor: uyarı loglanıyor ve eski dosya kullanılıyor; eski dosya da yeterli değilse mevcut hata yönetimi çalışıyor. Tek retry sınırı değişmedi.
+  - **R1:** HTML ve JS prompt'larına genel kural eklendi: ID, tüm metni tam olarak seçenek metni olan elemana konur (butonun kendisi, label veya label içindeki metin elemanı). Önek, numara ve durum sözcükleri bu elemanın dışında kalır.
+  - Native input, label ve klavye kullanımı korunuyor. Liste satırındaki checkbox gibi kendi seçenek metni olmayan kontrollerde ID input'ta kalıyor.
+  - **N1:** HTML ve JS prompt'ları güncellendi: sayı, kabul kriterinin belirttiği formatta gösterilir; belirtilen yüzde işareti, birim veya oran korunur. Kriterde olmayan ek metin ve neyin sayıldığını anlatan etiketler ("3 correct answers") elemanın dışında kalır. Format belirtilmemişse yalnızca sayı gösterilir.
+- **Dosyalar:** `agents/file_generation.py`, `prompts/developer_html.txt`, `prompts/developer_js.txt`, `tests/test_developer.py`, `tests/test_developer_features.py`, `tests/test_file_generation.py`, `tests/test_revision.py`, `tests/test_runner.py`
+- **Commit / PR:** henüz commit edilmedi / PR yok (branch `sinem/retry-no-change-and-option-text`)
+- **Test:** (LLM'ler mock; `test_runner.py` gerçek Chromium kullanır)
+  - Toplam 15 yeni regresyon testi (B1/R1: 14, N1: 1). B1/R1 testlerinden sekizinin eski kodda başarısız olduğu doğrulandı.
+  - B1/R1 hedefli testler: 361 passed, 2 skipped.
+  - N1: 1 yeni regresyon testi (`test_number_format_follows_the_criterion`); prompt değişikliğinden önce başarısız olduğu doğrulandı. N1 sonrası hedefli testler: 187 passed.
+  - Tam suite (N1 öncesi; N1 sonrasında henüz çalıştırılmadı): 957 passed, 2 skipped, 14 warnings, 342.82 s; başarısız test yok. Uyarılar mevcut Matplotlib/Pyparsing deprecation uyarıları.
+  - `git diff --check` temiz.
+- **Risk / not:** `agents/file_generation.py` ortak modül olduğu için B1 düzeltmesi Revision Agent'ı da etkiler: retry'da NO CHANGE gelirse kullanılabilir düzeltme artık korunur, test ID'si kaybolan düzeltme ise kabul edilmez ve eski dosya kalır. `agents/revision.py` değişmedi; bu iki durum için Revision testi eklendi. Korunan sürüm, loglanan zorunlu olmayan bulguları içerebilir.
+- **Limitation (rapor için):** Canlı LLM çağrısı yapılmadı; R1'in gerçek LLM davranışına etkisi ve N1'deki sayı formatı uyumu canlı koşuda henüz doğrulanmadı. Statik kontroller davranışsal garanti vermez.
+
 ## 2026-12-18 – Feature'lar arası veri koruma ve kullanıcı verisi izolasyonu
 
 - **Sorun:** Son Quizora koşusu üzerine yapılan denetimde Developer tarafında üç genel eksik bulundu. Koşudaki seçenek değişikliğinin kaynağı Developer değil: Manager'ın aktardığı sabit veriler son kodda korunmuş, aktarılmayanları model yazmış.
@@ -15,7 +37,7 @@ Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından v
   - Kesilen yanıtın tekrar talimatına sabit verinin tüm öğe ve değerleriyle, aynı sırada korunması eklendi.
   - JS prompt'una çok kullanıcılı uygulamalar için genel izolasyon kuralı eklendi: kullanıcıya ait kayıtlar ve yarım kalan işlemler o kullanıcıya bağlı; giriş, çıkış ve kullanıcı değişiminde geçici state ve ekrandaki kişisel veri temizlenir, kalıcı kayıtlar silinmez. Ortak veriler ve tek kullanıcılı uygulamalar kapsam dışı.
 - **Dosyalar:** `agents/developer.py`, `agents/file_generation.py`, `prompts/developer_js.txt`, `tests/test_developer.py`, `tests/test_developer_features.py`, `tests/test_file_generation.py`
-- **Commit / PR:** henüz commit edilmedi / PR yok (branch `sinem/data-preservation-and-user-isolation`)
+- **Commit / PR:** 7c1e56f / PR #77
 - **Test:** (mock LLM)
   - `test_developer.py`, `test_developer_features.py`, `test_file_generation.py`: 115 passed. `test_developer_revision_flow.py` ve `TestDeveloperIntegration`: 15 passed. `test_revision.py`: 40 passed. `git diff --check` temiz.
   - 3 yeni test, 1 genişletilmiş test. Kaynak değişikliği geçici olarak geri alınınca yeni kuralları denetleyen 3 test failed. Gizlenen kriterlerin kendi feature'ında değişmeden geldiğini doğrulayan test mevcut doğru davranışı korur, değişiklik olmadan da geçer.
