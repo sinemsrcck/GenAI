@@ -1,5 +1,13 @@
 # Worklog – Zeynep Seray Uğur (Reviewer, Revision, Evaluation)
 
+## 2026-12-18 – Feature bazlı koşu sonuçlarını rapora hazırlama
+- **Sorun:** evaluation/ yalnızca compare.py'nin kendi koştuğu single/multi deneyini okuyordu. Streamlit'ten koşulan Quizora/Library gibi feature bazlı koşuların final_result.json'unu (feature testleri, regression, revision, süre) okuyan bir araç yoktu; sonuçlar elle özetleniyordu.
+- **Yapılan:** `evaluation/feature_runs.py` eklendi. Bir ya da birden çok final_result.json okuyup `evaluation/feature_results.csv` (koşu x feature satırı) ve `evaluation/charts/feature_summary.md` (koşu başına rapora yapıştırılacak tablo) yazıyor. Manager'ın planlayıp koşunun ulaşamadığı feature "not run" görünüyor; durma nedeni koşunun kendi logundan alınıyor. `--append` ile eski koşular korunuyor, aynı etiket yeniden verilirse yerine yazılıyor. #94 sonrası ertelenen testler (`deferred_tests`) "Deferred" sütununda gösteriliyor.
+- **Dosyalar:** evaluation/feature_runs.py, tests/test_feature_runs.py
+- **Commit / PR:** d5a212b, 31ffbd7 / #84
+- **Test:** tests/test_feature_runs.py: 8 passed (Deferred dahil); ilk sürümde tam suite 962 passed, 2 skipped.
+- **Risk / not:** Mevcut evaluation dosyalarına dokunulmadı. Gerçek bir feature koşusunun JSON'uyla henüz denenmedi (makinede yok); testler son Quizora koşusunun şekliyle yazıldı.
+- **Limitation (rapor için):** Feature sonuçları için PNG grafik yok, yalnızca CSV ve markdown tablo.
 ## 2026-12-18 – Revision: silinen CSS kurallarını ve kaybolan isimleri yakala
 - **Sorun:** Revision bir dosyayı yeniden yazarken yalnızca silinen data-testid'yi, kırık linki ve tanımsız id aramasını kontrol ediyordu. Hâlâ kullanılan sınıfların CSS kurallarını, custom property'leri, element id'lerini ya da fonksiyonları silerse bulgu çıkmıyor, retry de istenmiyordu. Developer'da bu kontroller vardı (`_preservation_findings`).
 - **Yapılan:** `agents/build_plan.py` içindeki plan gerektirmeyen koruma kontrolleri `lost_name_findings` adıyla ayrı fonksiyona alındı; Developer davranışı aynı. `check_revision` bunu da çağırıyor: kullanılan sınıfın kuralı, kullanılan custom property, script'in aradığı id, başka dosyanın çağırdığı fonksiyon silinirse ya da dosya %60'tan kısaya düşerse zorunlu olmayan bulgu çıkıyor; Revision bir kez daha soruyor, en az bulgulu sürüm seçiliyor.
