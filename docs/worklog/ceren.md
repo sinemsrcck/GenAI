@@ -1,3 +1,12 @@
+## 2026-12-18 – Final Reviewer için ek revizyon
+- **Sorun:** Quizora'da iki normal revizyon kullanıldıktan sonra tüm kümülatif testler geçse de final Reviewer bulgusu açık kaldı.
+- **Yapılan:** Feature akışının final aşamasında tüm testler geçtiğinde Reviewer için üçüncü revizyon hakkı eklendi. Ek revizyon log ve callback üzerinden bildirilir, ardından kümülatif testler ve Reviewer yeniden çalışır.
+- **Dosyalar:** `core/orchestrator.py`, `tests/test_orchestrator.py`, `docs/orchestration.md`, `docs/worklog/ceren.md`.
+- **Commit / PR:** Henüz commit edilmedi.
+- **Test:** Odaklı koşuda 184 geçti. `STREAMLIT_GLOBAL_DEVELOPMENT_MODE=false` ile tam koşuda 977 test ve 233 alt test geçti, 2 test atlandı.
+- **Risk / not:** Üçüncü revizyon ve yeniden doğrulama kalan global süreyi kullanır. Deadline ve no-progress kontrolleri uygulanmaya devam eder.
+- **Limitation (rapor için):** Quizora canlı LLM ile yeniden çalıştırılmadı.
+
 # Ceren — Orkestratör, LLM Client ve Manager worklog
 
 GitHub: Ceren999. Aşağıdaki tarih ve commit'ler PR açılış tarihlerini ve PR'ın son commit'ini gösterir. Test sonuçları ilgili PR'ın kendi doğrulama koşusuna aittir; güncel main için yeni bir test koşusu değildir. Tüm belirtilen PR'ların main'e merge edildiği doğrulandı.
