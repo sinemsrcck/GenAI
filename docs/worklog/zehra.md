@@ -14,9 +14,10 @@ Benim kodum değil; sadece birleştirdiğim PR'lar.
 - **Yapılan:**
   - `prompts/manager.txt`: yeni "Fixed data:" kuralı; "Counts" kuralına ekran formatı cümlesi; "Required fields" kuralına alan başına ayrı boş-alan kriteri cümlesi.
   - `tests/test_manager.py`'a prompt testi.
+  - Sinem'in incelemesiyle: format kuralına "kullanıcı farklı format isterse" istisnası.
 - **Dosyalar:** `prompts/manager.txt`, `tests/test_manager.py`
-- **Commit / PR:** henüz commit edilmedi / PR henüz açılmadı
-- **Test:** `python -m pytest tests/test_manager.py -q` → 84 passed.
+- **Commit / PR:** 2db7c60 + bu düzeltme / #79 (merge edilmedi)
+- **Test:** `python -m pytest tests/test_manager.py -q` → 84 passed (inceleme düzeltmesinden sonra).
 - **Risk / not:** Şema değişikliği yok. Kriter sayısı artabilir ("12 to 20 criteria" ile gerilim).
 - **Limitation (rapor için):** Gerçek LLM ile henüz doğrulanmadı.
 

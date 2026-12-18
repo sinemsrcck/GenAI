@@ -192,6 +192,7 @@ def test_build_prompt_contains_fixed_data_number_format_and_field_split_rules():
     assert 'as one passage starting with "Fixed data:"' in prompt
     assert "Never summarize it" in prompt
     assert "exactly as the page shows it" in prompt
+    assert "unless the request asks for different formats" in prompt
     assert "one criterion per field" in prompt
 
 

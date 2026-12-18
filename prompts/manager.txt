@@ -42,8 +42,8 @@ must appear in at least one acceptance criterion; never drop one silently.
 - Counts: for statistics and counters, say what is counted (for example records or copies) and
   use the same unit for all the numbers in one criterion. When a criterion checks a displayed
   number, write it exactly as the page shows it, with its unit or symbol (for example 80% or
-  2 of 5), and show the same kind of value in the same format everywhere (for example a score on
-  the results screen and on the dashboard).
+  2 of 5), and show the same kind of value in the same format everywhere unless the request asks
+  for different formats (for example a score on the results screen and on the dashboard).
 - One outcome: a business-rule criterion states one definite, observable outcome. Never write
   alternatives such as "is blocked or an error is shown"; several effects of that same outcome
   are fine.
