@@ -16,10 +16,11 @@ Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından v
   - **Build plan:** Stilsiz aday varsa CSS, HTML ve JS değişmese de modele sunuluyor. Kapsam tüm CSS dosyalarında aranıyor; aynı sayfanın birden çok CSS'i varsa yalnızca en son yazılana soruluyor.
   - Mevcut CSS'in feature prompt'unda eksik elemanlar açık talimatla listeleniyor.
 - **Dosyalar:** `agents/file_generation.py`, `agents/build_plan.py`, `agents/developer.py`, `tests/test_file_generation.py`, `tests/test_developer.py`, `tests/test_developer_features.py`, `tests/test_revision.py`
-- **Commit / PR:** henüz commit edilmedi, PR açılmadı (branch `sinem/dynamic-css-coverage`)
+- **Commit / PR:** 165339c / PR #87 (branch `sinem/dynamic-css-coverage`)
 - **Test:** (LLM'ler mock; `test_runner.py` gerçek Chromium kullanır)
   - 25 yeni regresyon testi. Yeni davranış olmadan 18 test beklendiği gibi başarısız oldu; diğerleri mevcut doğru davranışı korur.
-  - Tüm test dosyaları (paralel parçalar hâlinde): 995 passed, 2 skipped, 0 failed. Sonrasında yalnızca bulgu metni kısaltıldı; file_generation, Developer, Revision, orchestrator ve integration testleri yeniden çalıştırıldı ve geçti, tam suite tekrarlanmadı.
+  - Tüm test dosyaları (paralel parçalar hâlinde): 995 passed, 2 skipped, 0 failed. Sonrasında yalnızca bulgu metni kısaltıldı; file_generation, Developer, Revision, orchestrator ve integration testleri yeniden çalıştırıldı ve geçti.
+  - Son bağımsız tam suite: 995 passed, 2 skipped, 14 warnings, 0 failed, 198.04 s.
   - **False positive:** Eski ve yeni kod 7 kayıtlı projede sahte LLM ile karşılaştırıldı. 3 başarılı ve 1 failed projede ek çağrı yok; 3 stopped projede gerçek stil eksikleri bulundu. Ayrıca incelenen 17 uygulamada hiç aday çıkmadı.
   - `git diff --check` temiz.
 - **Risk / not:**
