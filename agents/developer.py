@@ -157,6 +157,9 @@ def _feature_task(plan: BuildPlan, path: str, current: dict) -> str:
         f"- {path} exists (see CURRENT VERSION). Change only what this feature needs and keep everything else: features, "
         "element ids, class names, data-testid values, function names and parameters, the storage key and the format of "
         "saved data.",
+        "- Also keep the content of existing data: its records, texts, values and their order. If it contradicts data "
+        "that REQUIREMENTS state explicitly, REQUIREMENTS win. Still add, change or remove data where REQUIREMENTS ask "
+        "for it.",
         "- Return the complete file, not only the changed part. If this feature needs no change here, say so as "
         "described in OUTPUT FORMAT.",
     ]

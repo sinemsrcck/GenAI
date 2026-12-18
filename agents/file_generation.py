@@ -256,7 +256,8 @@ def _retry_prompt(prompt: str, problems: list, *, truncated: bool = False,
     parts.append(f"YOUR PREVIOUS RESPONSE WAS REJECTED:\n{listed}")
     if truncated:
         parts.append("Write the same file again, clearly shorter so that it fits: no comments, shared helpers instead "
-                     "of repeated blocks, grouped CSS selectors. Keep every feature, data-testid and safety rule.")
+                     "of repeated blocks, grouped CSS selectors. Keep every feature, data-testid and safety rule, and "
+                     "keep fixed data complete: every item and value, in the same order.")
     elif previous is not None:
         parts.append("Fix these problems and keep everything else as it is.")
     parts.append("Answer again with the complete file, from the first marker line to the last one, "
