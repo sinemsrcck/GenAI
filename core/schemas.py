@@ -298,6 +298,15 @@ class TestStep(BaseModel):
             tid = data.get("test_id")
             if not isinstance(tid, str) or not tid.strip():
                 raise ValueError(f"op {op!r} requires a non-empty 'test_id'")
+            within = data.get("within")
+            if isinstance(within, dict) and within.get("test_id") == tid:
+                # Mirrors agents/qa.py's own check: a container never contains itself,
+                # so Playwright's container.locator(selector) can never match - this
+                # step would time out waiting for an element that cannot exist.
+                raise ValueError(
+                    f"'within.test_id' must not be the same as the step's own 'test_id' ({tid!r}): "
+                    "a container never contains itself"
+                )
         has_text = data.get("has_text")
         if has_text is not None:
             if op in _OPS_WITHOUT_TEST_ID:
