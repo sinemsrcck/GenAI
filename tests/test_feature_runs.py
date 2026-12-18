@@ -71,15 +71,27 @@ class TestFeatureRows(unittest.TestCase):
         self.assertEqual(stop_reason(final), "x")
 
 
+class TestDeferred(unittest.TestCase):
+    def test_deferred_tests_are_listed(self):
+        final = quizora_like()
+        final["reports"]["feature_metrics"][0]["deferred_tests"] = [
+            {"test_id": "F-1:TC-8", "criterion_id": "AC-8", "reason": "Revision made no progress."}]
+        f1, f2, _ = feature_rows(final, "Quizora-4")
+        self.assertEqual((f1["deferred"], f2["deferred"]), ("F-1:TC-8", ""))
+        text = summary_markdown([{k: ("" if v is None else v) for k, v in r.items()}
+                                 for r in feature_rows(final, "Quizora-4")])
+        self.assertIn("| 7/7 | 0/0 | 5 min 1 s | F-1:TC-8 |", text)
+
+
 class TestSummaryAndCli(unittest.TestCase):
     def test_summary_table(self):
         text = summary_markdown([{k: ("" if v is None else v) for k, v in r.items()}
                                  for r in feature_rows(quizora_like(), "Quizora-2")])
         self.assertIn("## Quizora-2", text)
         self.assertIn("Status: stopped · Revisions: 2 · Total feature time: 17 min 22 s", text)
-        self.assertIn("| F-1 – Authentication & Profile | 7/7 | 0/0 | 5 min 1 s |", text)
-        self.assertIn("| F-2 – Quiz Engine | 0/4 | 7/7 | 12 min 21 s |", text)
-        self.assertIn("| F-3 – Results, History & Statistics | not run | - | - |", text)
+        self.assertIn("| F-1 – Authentication & Profile | 7/7 | 0/0 | 5 min 1 s | - |", text)
+        self.assertIn("| F-2 – Quiz Engine | 0/4 | 7/7 | 12 min 21 s | - |", text)
+        self.assertIn("| F-3 – Results, History & Statistics | not run | - | - | - |", text)
 
     def test_cli_writes_csv_and_summary_and_replaces_same_label(self):
         with tempfile.TemporaryDirectory() as tmp:

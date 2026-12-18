@@ -6,7 +6,8 @@ per run (generated_projects/<id>/final_result.json, or the "final_result.json" d
 This module reads those files and writes:
 
 - evaluation/feature_results.csv: one line per run x feature (feature tests, regression
-  tests, seconds), plus the run's status, revision count and stop reason;
+  tests, seconds, tests deferred to the final check), plus the run's status, revision
+  count and stop reason;
 - evaluation/charts/feature_summary.md: the same as tables, one per run, ready to paste.
 
 A feature that the Manager planned but the run never reached is listed as "not run".
@@ -32,7 +33,7 @@ EVAL_DIR = Path(__file__).resolve().parent
 FEATURE_RESULTS_PATH = EVAL_DIR / "feature_results.csv"
 FEATURE_SUMMARY_PATH = EVAL_DIR / "charts" / "feature_summary.md"
 COLUMNS = ["run", "status", "revisions", "feature_id", "feature_title", "feature_passed", "feature_total",
-           "regression_passed", "regression_total", "seconds", "stop_reason"]
+           "regression_passed", "regression_total", "seconds", "deferred", "stop_reason"]
 
 
 class FeatureRunError(Exception):
@@ -70,6 +71,15 @@ def _count(metrics: dict, key: str) -> tuple:
     return None, None  # no runner report for this feature
 
 
+def _deferred(metrics: dict) -> str:
+    """Ids of the tests this feature could not fix and left for the final check (orchestrator
+    ``deferred_tests``), space-separated; empty when there are none."""
+    tests = metrics.get("deferred_tests")
+    if not isinstance(tests, list):
+        return ""
+    return " ".join(t["test_id"] for t in tests if isinstance(t, dict) and isinstance(t.get("test_id"), str))
+
+
 def feature_rows(final: dict, run: str) -> list:
     """One row per planned feature, in the Manager's order. Features with metrics but not in the
     plan (should not happen) come after them; an app without features gives one 'ALL' row."""
@@ -88,21 +98,22 @@ def feature_rows(final: dict, run: str) -> list:
         if m is None:
             rows.append({**common, "feature_id": feature["id"], "feature_title": feature.get("title", ""),
                          "feature_passed": "", "feature_total": "", "regression_passed": "",
-                         "regression_total": "", "seconds": "not run"})
+                         "regression_total": "", "seconds": "not run", "deferred": ""})
             continue
         fp, ft = _count(m, "feature_tests")
         rp, rt = _count(m, "regression_tests")
         seconds = m.get("elapsed_seconds")
         rows.append({**common, "feature_id": feature["id"], "feature_title": feature.get("title") or "",
                      "feature_passed": fp, "feature_total": ft, "regression_passed": rp, "regression_total": rt,
-                     "seconds": round(seconds, 1) if isinstance(seconds, (int, float)) else ""})
+                     "seconds": round(seconds, 1) if isinstance(seconds, (int, float)) else "",
+                     "deferred": _deferred(m)})
     if not rows:  # built in one step: the final test report is the whole result
         report = reports.get("test_report") if isinstance(reports.get("test_report"), dict) else {}
         cases = [c for c in report.get("cases") or [] if isinstance(c, dict)]
         rows.append({**common, "feature_id": "ALL", "feature_title": "(no features)",
                      "feature_passed": sum(c.get("status") == "passed" for c in cases) if cases else "",
                      "feature_total": len(cases) if cases else "", "regression_passed": "",
-                     "regression_total": "", "seconds": ""})
+                     "regression_total": "", "seconds": "", "deferred": ""})
     return rows
 
 
@@ -157,13 +168,13 @@ def summary_markdown(rows: list) -> str:
                   f"Status: {first['status']} · Revisions: {first['revisions']} · "
                   f"Total feature time: {_seconds_text(total)}"
                   + (f" · Stop reason: {first['stop_reason']}" if first["stop_reason"] else ""), "",
-                  "| Feature | Feature tests | Regression tests | Time |", "|---|---|---|---|"]
+                  "| Feature | Feature tests | Regression tests | Time | Deferred |", "|---|---|---|---|---|"]
         for r in own:
             title = f"{r['feature_id']} – {r['feature_title']}" if r["feature_title"] else r["feature_id"]
             not_run = r["seconds"] == "not run"
             parts.append(f"| {title} | {'not run' if not_run else _ratio(r['feature_passed'], r['feature_total'])} "
                          f"| {'-' if not_run else _ratio(r['regression_passed'], r['regression_total'])} "
-                         f"| {'-' if not_run else _seconds_text(r['seconds'])} |")
+                         f"| {'-' if not_run else _seconds_text(r['seconds'])} | {r.get('deferred') or '-'} |")
         parts.append("")
     return "\n".join(parts)
 
