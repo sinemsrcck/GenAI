@@ -16,14 +16,15 @@ Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından v
   - Native input, label ve klavye kullanımı korunuyor. Liste satırındaki checkbox gibi kendi seçenek metni olmayan kontrollerde ID input'ta kalıyor.
   - **N1:** HTML ve JS prompt'ları güncellendi: sayı, kabul kriterinin belirttiği formatta gösterilir; belirtilen yüzde işareti, birim veya oran korunur. Kriterde olmayan ek metin ve neyin sayıldığını anlatan etiketler ("3 correct answers") elemanın dışında kalır. Format belirtilmemişse yalnızca sayı gösterilir.
 - **Dosyalar:** `agents/file_generation.py`, `prompts/developer_html.txt`, `prompts/developer_js.txt`, `tests/test_developer.py`, `tests/test_developer_features.py`, `tests/test_file_generation.py`, `tests/test_revision.py`, `tests/test_runner.py`
-- **Commit / PR:** henüz commit edilmedi / PR yok (branch `sinem/retry-no-change-and-option-text`)
+- **Commit / PR:** 8ec9673 / PR henüz açılmadı (branch `sinem/retry-no-change-and-option-text`)
 - **Test:** (LLM'ler mock; `test_runner.py` gerçek Chromium kullanır)
   - Toplam 15 yeni regresyon testi (B1/R1: 14, N1: 1). B1/R1 testlerinden sekizinin eski kodda başarısız olduğu doğrulandı.
   - B1/R1 hedefli testler: 361 passed, 2 skipped.
   - N1: 1 yeni regresyon testi (`test_number_format_follows_the_criterion`); prompt değişikliğinden önce başarısız olduğu doğrulandı. N1 sonrası hedefli testler: 187 passed.
-  - Tam suite (N1 öncesi; N1 sonrasında henüz çalıştırılmadı): 957 passed, 2 skipped, 14 warnings, 342.82 s; başarısız test yok. Uyarılar mevcut Matplotlib/Pyparsing deprecation uyarıları.
+  - Tam suite (N1 öncesi): 957 passed, 2 skipped, 14 warnings, 342.82 s; başarısız test yok. Uyarılar mevcut Matplotlib/Pyparsing deprecation uyarıları.
+  - Entegrasyon sonrası tam suite (`origin/main` c00d9e4 çakışmasız merge edildikten sonra): 962 passed, 2 skipped, 14 warnings, 256.53 s; başarısız test yok. N1 de bu koşuyla tam suite kapsamında doğrulandı.
   - `git diff --check` temiz.
-- **Risk / not:** `agents/file_generation.py` ortak modül olduğu için B1 düzeltmesi Revision Agent'ı da etkiler: retry'da NO CHANGE gelirse kullanılabilir düzeltme artık korunur, test ID'si kaybolan düzeltme ise kabul edilmez ve eski dosya kalır. `agents/revision.py` değişmedi; bu iki durum için Revision testi eklendi. Korunan sürüm, loglanan zorunlu olmayan bulguları içerebilir.
+- **Risk / not:** `agents/file_generation.py` ortak modül olduğu için B1 düzeltmesi Revision Agent'ı da etkiler: retry'da NO CHANGE gelirse kullanılabilir düzeltme artık korunur, test ID'si kaybolan düzeltme ise kabul edilmez ve eski dosya kalır. `agents/revision.py` değişmedi; bu iki durum için Revision testi eklendi. Korunan sürüm, loglanan zorunlu olmayan bulguları içerebilir. PR #79 (Manager) bu entegrasyona henüz dahil değil; 962 passed sonucu onu kapsamıyor.
 - **Limitation (rapor için):** Canlı LLM çağrısı yapılmadı; R1'in gerçek LLM davranışına etkisi ve N1'deki sayı formatı uyumu canlı koşuda henüz doğrulanmadı. Statik kontroller davranışsal garanti vermez.
 
 ## 2026-12-18 – Feature'lar arası veri koruma ve kullanıcı verisi izolasyonu
