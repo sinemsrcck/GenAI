@@ -134,6 +134,14 @@ class TestPrompt(QAAgentTestBase):
         self.assertIn("not even one from an earlier feature", self.prompt)
         self.assertIn("create that state yourself with this case's own steps first", self.prompt)
 
+    def test_prompt_warns_about_derived_displays_elsewhere(self):
+        # Quizora's other real finding: AC-6 requires the new display name to update
+        # "across the profile and the welcome header", but QA's case only checked
+        # assert_visible on the header, never its actual text.
+        self.assertIn("summary-like display", self.prompt)
+        self.assertIn("not assert_visible, which passes even if that display is still showing the old or wrong value", self.prompt)
+        self.assertIn("needs this at every place it names, not only the one you directly edited", self.prompt)
+
     def test_prompt_sent_to_llm(self):
         llm = mock.Mock(return_value=response(self.valid_cases))
         QAAgent(llm).run(self.requirements, self.architecture)
