@@ -544,3 +544,56 @@ class TestSetupGapHint(unittest.TestCase):
                               {"approved": True, "issues": []}, path="app.js")
         self.assertIn("Every test case starts in a fresh browser with empty storage", prompt)
         self.assertIn("note: possible missing test setup", prompt)
+
+
+class TestRevisionKeepsStyles(unittest.TestCase):
+    """A revised stylesheet that drops the rules of classes the app still uses gets a finding,
+    so Revision asks once more, as the Developer does for an existing file."""
+
+    CSS = ":root { --accent: #7c3aed; }\n.card { padding: 1rem; }\n.option-item { color: var(--accent); }\n" \
+          ".option-item.selected { border: 2px solid var(--accent); }\n"
+    FILES = [
+        {"path": "index.html", "content": '<div class="card" data-testid="quiz"></div>'
+                                          '<link rel="stylesheet" href="style.css"><script src="app.js"></script>'},
+        {"path": "app.js", "content": "const b = document.createElement('button'); b.className = 'option-item';"
+                                      " b.classList.add('selected');"},
+        {"path": "style.css", "content": CSS},
+    ]
+    ARCH = {"files": [{"path": "index.html"}, {"path": "app.js"}, {"path": "style.css"}],
+            "test_ids": {"quiz": "quiz"}}
+
+    def test_dropped_rules_of_used_classes_are_found(self):
+        dropped = ":root { --accent: #7c3aed; }\n.card { padding: 1rem; }\n.history-item { margin: 0; }\n"
+        messages = [f.message for f in check_revision(self.ARCH, "style.css", dropped, self.FILES)]
+        self.assertTrue(any("removed the styles of classes that are still used: option-item, selected" in m
+                            for m in messages), messages)
+        self.assertTrue(all(not f.required for f in check_revision(self.ARCH, "style.css", dropped, self.FILES)))
+
+    def test_adding_rules_and_keeping_old_ones_is_fine(self):
+        added = self.CSS + ".history-item { margin: 0; }\n"
+        self.assertEqual(check_revision(self.ARCH, "style.css", added, self.FILES), [])
+
+    def test_removed_custom_property_still_used(self):
+        no_var = self.CSS.replace(":root { --accent: #7c3aed; }\n", "")
+        messages = [f.message for f in check_revision(self.ARCH, "style.css", no_var, self.FILES)]
+        self.assertTrue(any("custom properties that are still used: --accent" in m for m in messages), messages)
+
+    def test_agent_asks_again_and_keeps_the_complete_stylesheet(self):
+        dropped = ".card { padding: 1rem; }\n"
+        fixed = self.CSS + ".review-item { margin: 0; }\n"
+        answers = iter([f"<<<FILE style.css>>>\n{dropped}\n<<<END FILE style.css>>>",
+                        f"<<<FILE style.css>>>\n{fixed}\n<<<END FILE style.css>>>"])
+        prompts = []
+
+        def llm(prompt):
+            prompts.append(prompt)
+            return next(answers)
+
+        review = {"approved": False, "issues": [{"id": "RV-1", "file": "style.css", "paths": ["style.css"],
+                                                 "description": "Style .review-item."}]}
+        result = RevisionAgent(llm).run({"id": "REQ-1", "acceptance_criteria": []}, self.ARCH,
+                                        self.FILES, {"passed": True, "cases": [], "errors": []}, review)
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("removed the styles of classes that are still used", prompts[1])
+        self.assertEqual(result["changed_paths"], ["style.css"])
+        self.assertEqual(result["files"][2]["content"], fixed)

@@ -1,5 +1,14 @@
 # Worklog – Zeynep Seray Uğur (Reviewer, Revision, Evaluation)
 
+## 2026-12-18 – Revision: silinen CSS kurallarını ve kaybolan isimleri yakala
+- **Sorun:** Revision bir dosyayı yeniden yazarken yalnızca silinen data-testid'yi, kırık linki ve tanımsız id aramasını kontrol ediyordu. Hâlâ kullanılan sınıfların CSS kurallarını, custom property'leri, element id'lerini ya da fonksiyonları silerse bulgu çıkmıyor, retry de istenmiyordu. Developer'da bu kontroller vardı (`_preservation_findings`).
+- **Yapılan:** `agents/build_plan.py` içindeki plan gerektirmeyen koruma kontrolleri `lost_name_findings` adıyla ayrı fonksiyona alındı; Developer davranışı aynı. `check_revision` bunu da çağırıyor: kullanılan sınıfın kuralı, kullanılan custom property, script'in aradığı id, başka dosyanın çağırdığı fonksiyon silinirse ya da dosya %60'tan kısaya düşerse zorunlu olmayan bulgu çıkıyor; Revision bir kez daha soruyor, en az bulgulu sürüm seçiliyor.
+- **Dosyalar:** agents/build_plan.py, agents/revision.py, tests/test_revision.py
+- **Commit / PR:** henüz commit edilmedi (dal: zeynep/revision-style-preservation)
+- **Test:** tests/test_revision.py + test_developer*.py: 131 passed (4 yeni test). Tam suite (main 602b30c, #87 dahil): 1006 passed, 2 skipped.
+- **Risk / not:** Bulgular zorunlu değil, Revision'ı hiçbir zaman düşürmez; en kötü durumda bir ek LLM çağrısı. Sinem'in Quizora koşusunda (final_result 4) Revision feature build'lerde style.css'i hedeflemiyordu (review yok, test hataları HTML+JS gösteriyor); eksik kurallar büyük olasılıkla Developer'dan geliyordu; Sinem bunu #87 ile Developer tarafında çözdü (eksik kural tespiti), bu değişiklik onu tamamlıyor (var olan kuralın korunması).
+- **Limitation (rapor için):** Kullanılan ama hiç stillenmemiş yeni sınıflar için zorunlu kontrol yok; yalnızca daha önce var olan kuralın silinmesi yakalanıyor.
+
 ## 2026-12-18 – Revision: eksik test ön koşulunu uygulama hatasından ayır
 - **Sorun:** Quizora koşusunda F-2'nin 4 testi kayıt/giriş yapmadan Start Quiz'e bastı; dashboard gizli olduğu için hepsi ilk adımda timeout aldı. Revision bunu uygulama hatası sandı, iki hakkı boşa harcadı (bir önceki koşuda da F-1'in 3 testini bozmuştu).
 - **Yapılan:** `setup_gap_hint` eklendi: başarısız adım timeout ise, öncesinde sayfayı değiştiren adım (click/fill/select/check/uncheck/press/hover) yoksa ve o data-testid uygulamada varsa, FAILING TEST STEPS'te adımın altına "note: possible missing test setup" notu yazılıyor. Prompt'un 13. kuralına ek: her case boş localStorage ile yeni tarayıcıda başlar; kayıt/giriş/veri adımını atlayan test eksik kurulumludur, gizli ekranı göstermek, girişi atlamak ya da veri eklemek için uygulama değiştirilmez.

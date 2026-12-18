@@ -443,6 +443,16 @@ def _preservation_findings(plan: BuildPlan, path: str, content: str, after: dict
                              + (f" from the page {page}" if page and len(plan.html) > 1 else "")
                              + ". Keep it on its element as one literal string.", required=True)
                      for t, page in lost.items()]
+    return findings + lost_name_findings(path, old, content, after)
+
+
+def lost_name_findings(path: str, old: str, content: str, after: dict) -> list:
+    """Unconfirmed findings for names that ``old`` had and the new ``content`` of ``path`` lost while
+    other files still use them: element ids, functions, the styles of classes, custom properties;
+    and a new version much shorter than the old one. ``after`` maps every path to its new content.
+    Needs no build plan, so the Revision agent uses it too."""
+    kind = file_kind(path)
+    findings = []
     before, now = file_interface(path, old), file_interface(path, content)
     others = {p: c for p, c in after.items() if p != path}
     code = "\n".join(c for p, c in others.items() if file_kind(p) in ("html", "js"))
