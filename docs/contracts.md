@@ -157,7 +157,7 @@ Nested relative paths such as `css/style.css` are allowed.
 | cases[].steps | list[TestStep] | yes | İrem | runner |
 | steps[].op | one of the operations below | yes | İrem | runner |
 | steps[].test_id | non-empty str | every op except `reload` and `goto` | İrem | runner |
-| steps[].within | object `{"test_id": str, "has_text": str}`, both non-empty; `test_id` must be one of the `architecture.test_ids` values | no; any op except `reload` and `goto` | İrem | runner |
+| steps[].within | object `{"test_id": str, "has_text": str}`, both non-empty; `test_id` must be one of the `architecture.test_ids` values and must differ from the step's own `test_id` (a container never contains itself) | no; any op except `reload` and `goto` | İrem | runner |
 | steps[].has_text | non-empty str (not only whitespace); `null` is the same as leaving it out | no; any op except `reload` and `goto` | İrem | runner |
 | steps[].path | str: safe relative path (see Path rules) | `goto` | İrem | runner |
 | steps[].value | str | `fill`, `select` | İrem | runner |
