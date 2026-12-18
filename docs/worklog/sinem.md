@@ -12,7 +12,7 @@ Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından v
   - Descendant, child ve virgülle ayrılmış seçiciler, `:is`, `:where`, `:not`, `:nth-child` ve iç içe `&` kuralları buna göre değerlendiriliyor. Uygulamaya özel class veya kural yok.
   - Bulgular zorunlu değil, dosya başına en fazla iki LLM çağrısı sınırı korunuyor. İkinci NO CHANGE'de mevcut CSS korunuyor ve warning yazılıyor.
 - **Dosyalar:** `agents/file_generation.py`, `tests/test_file_generation.py`, `tests/test_developer_features.py`
-- **Commit / PR:** d807302 / PR numarası henüz yok (branch `sinem/css-selector-coverage`)
+- **Commit / PR:** d807302 / PR #93 (branch `sinem/css-selector-coverage`)
 - **Test:** (LLM'ler mock; `test_runner.py` gerçek Chromium kullanır)
   - 3 yeni regresyon testi; eski kodda üçü de başarısız, yeni kodda başarılı. Seçici testi 27 CSS senaryosunu kapsıyor.
   - 8 kayıtlı projede tek fark, son Quizora'da gerçek bir eksik olan `review-item` elemanının artık yakalanması; denenen feature senaryolarında çağrı ve retry sayısı değişmedi. 18 ek uygulamada hiç aday çıkmadı.
