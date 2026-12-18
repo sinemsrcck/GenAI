@@ -65,7 +65,7 @@ reports for the current file version are returned.
 | --- | --- |
 | `success` | Browser checks passed and Reviewer approved. If a documentation hook was configured, it also completed. |
 | `failed` | A stage raised an error or returned invalid output. Last validated files, intermediate outputs and any reports for that version remain available. |
-| `stopped` | The time budget, runner suite budget, or two-revision limit was reached. |
+| `stopped` | The time budget, runner suite budget, or applicable revision limit was reached. |
 
 The project budget uses a monotonic clock and is checked between synchronous
 stages. The shared LLM client caps each socket timeout at the remaining budget
@@ -165,8 +165,13 @@ coverage does not identify a selector's feature, QA retains the existing page
 rules rather than guessing from names. Each run reuses earlier cases, so it checks the cumulative set
 and distinguishes regressions. Case IDs are namespaced by feature ID. Reviewer
 runs only in the final round and is repeated after final fixes. All rounds share
-one revision counter and one deadline. Documentation runs only after the final
-review and cumulative regression pass.
+one revision counter and one deadline. The two normal revisions apply across the
+project. A feature build can use a third revision only during final verification
+when all cumulative tests pass and the Reviewer withholds approval. The same
+deadline, no-progress checks, and file validation apply. The orchestrator records
+a completed extra revision in the execution log and emits a Revision callback
+with event `extra_revision`. It then reruns all cumulative tests and the Reviewer.
+Documentation runs only after the final review and cumulative regression pass.
 
 With no features or an empty list the legacy two-argument Developer flow is used.
 Developer supports the keyword-only `files` and `feature` arguments and returns

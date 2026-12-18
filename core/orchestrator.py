@@ -304,13 +304,17 @@ def run_project(
                 )
                 reports["review_report"] = review_report
             check_time()
+            max_revisions = DEFAULT_MAX_REVISIONS
+            if feature_build and final and test_report["passed"] and not review_report["approved"]:
+                max_revisions += 1
+            limit_reached = revisions >= max_revisions
             decision = stage(
                 "RevisionPolicy",
                 lambda: decide_revision(
                     test_report,
                     review_report,
                     revisions,
-                    max_revisions=DEFAULT_MAX_REVISIONS,
+                    max_revisions=max_revisions,
                     elapsed_seconds=time.monotonic() - started,
                     timeout_seconds=timeout_seconds,
                     **last_revision,
@@ -320,7 +324,7 @@ def run_project(
             no_progress = no_progress_reason(test_report, review_report, **last_revision) is not None
             reason = _safe_revision_reason(
                 decision, test_report, review_report,
-                limit_reached=revisions >= DEFAULT_MAX_REVISIONS,
+                limit_reached=limit_reached,
                 budget_reached=time.monotonic() >= deadline,
                 no_progress=no_progress,
             )
@@ -330,7 +334,7 @@ def run_project(
             if not decision["retry"]:
                 if test_report["passed"] and review_report["approved"]:
                     break
-                if revisions >= DEFAULT_MAX_REVISIONS:
+                if limit_reached:
                     raise _StopProject("Revision limit reached.")
                 if no_progress:
                     raise _StopProject("Revision made no progress.")
@@ -342,11 +346,14 @@ def run_project(
                     return _validate_feature_files(updated, files, architecture, complete=final)
                 return updated
 
+            extra_revision = revisions == DEFAULT_MAX_REVISIONS
             before = files
             files = stage("Revision", revise_current, schema="files")
             last_revision = {"previous_test_report": test_report, "previous_review_report": review_report,
                              "last_revision_changed": files != before}
             clear_file_reports()
+            if extra_revision:
+                emit("Revision", "extra_revision", "Extra final review revision used.")
 
     try:
         requirements = stage("Manager", lambda: ManagerAgent(model).run(request), schema="requirements")

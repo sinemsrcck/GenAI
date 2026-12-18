@@ -718,6 +718,95 @@ def test_final_review_revision_rechecks_every_feature(feature_pipeline):
     assert len(result["reports"]["test_report"]["cases"]) == 2
 
 
+@pytest.mark.parametrize(
+    "outcome,status,revisions,final_runs",
+    [
+        ("approved", "success", 3, 2),
+        ("unapproved", "stopped", 3, 2),
+        ("regression_before", "stopped", 2, 1),
+        ("regression_after", "stopped", 3, 2),
+        ("deadline", "stopped", 2, 1),
+    ],
+)
+def test_extra_final_review_revision(feature_pipeline, monkeypatch, outcome, status, revisions, final_runs):
+    calls, _, _, details = feature_pipeline
+    now = [100.0]
+    monkeypatch.setattr(orchestrator.time, "monotonic", lambda: now[0])
+    passing = calls.TestRunner.side_effect
+    calls.RevisionAgent.side_effect = [
+        {"files": app(1)}, {"files": app(2)}, {"files": [*app(4), details]},
+    ]
+
+    def run_tests(files, cases):
+        report = passing(files, cases)
+        version = files[0]["content"]
+        if version in (app(0)[0]["content"], app(1)[0]["content"]) or (
+            outcome == "regression_before" and len(cases) == 2
+        ) or (outcome == "regression_after" and files == [*app(4), details]):
+            report["passed"] = False
+            report["cases"][0].update(status="failed", message=f"Regression on {version}")
+        return report
+
+    def review(requirements, architecture, files):
+        if outcome == "deadline":
+            now[0] = 103.0
+        return {"approved": outcome == "approved" and files == [*app(4), details], "issues": []}
+
+    calls.TestRunner.side_effect = run_tests
+    calls.ReviewerAgent.side_effect = review
+    events = []
+    result = orchestrator.run_project(REQUEST, on_event=events.append, timeout_seconds=3)
+
+    assert (result["status"], result["revisions"]) == (status, revisions)
+    assert calls.RevisionAgent.call_count == revisions
+    assert calls.ReviewerAgent.call_count == final_runs
+    assert calls.TestRunner.call_count == 3 + final_runs
+    for call in calls.TestRunner.call_args_list[-final_runs:]:
+        assert [case["id"] for case in call.args[1]] == ["F-2:TC-1", "F-1:TC-1"]
+    extra = [event for event in events if event["event"] == "extra_revision"]
+    assert len(extra) == (revisions == 3)
+    if extra:
+        assert extra[0]["revisions"] == 3
+        assert extra[0]["message"] in result["logs"]
+        assert calls.ReviewerAgent.call_args.args[-1] == result["files"] == [*app(4), details]
+    if outcome == "deadline":
+        assert "Project time budget reached." in result["logs"]
+    elif status == "stopped":
+        assert "Revision limit reached." in result["logs"]
+
+
+def test_extra_final_review_revision_respects_no_progress(feature_pipeline):
+    calls, _, _, details = feature_pipeline
+    passing = calls.TestRunner.side_effect
+
+    def run_tests(files, cases):
+        if files == app(0):
+            return make_test_report(False)
+        return passing(files, cases)
+
+    calls.TestRunner.side_effect = run_tests
+    calls.ReviewerAgent.side_effect = [{"approved": False, "issues": []}] * 2
+    calls.RevisionAgent.side_effect = [{"files": app(1)}, {"files": [*app(2), details]}]
+    events = []
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    assert (result["status"], result["revisions"]) == ("stopped", 2)
+    assert calls.RevisionAgent.call_count == 2
+    assert "Revision made no progress." in result["logs"]
+    assert not any(event["event"] == "extra_revision" for event in events)
+
+
+def test_legacy_review_keeps_two_revision_limit(monkeypatch):
+    calls = mock_pipeline(monkeypatch, qa=(True,) * 3, approved=(False,) * 3)
+    events = []
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    assert (result["status"], result["revisions"]) == ("stopped", 2)
+    assert calls.RevisionAgent.call_count == 2
+    assert "Revision limit reached." in result["logs"]
+    assert not any(event["event"] == "extra_revision" for event in events)
+
+
 def test_single_feature_uses_incremental_interface(monkeypatch):
     calls = mock_pipeline(monkeypatch)
     calls.ManagerAgent.return_value = {
