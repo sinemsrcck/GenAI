@@ -185,6 +185,17 @@ def test_build_prompt_contains_required_fields_rule():
     assert "A select with a fixed list of options that always has a value needs no empty-input" in prompt
 
 
+def test_build_prompt_contains_fixed_data_number_format_and_field_split_rules():
+    from agents.manager import build_prompt
+
+    prompt = " ".join(build_prompt("Make a quiz with these questions.").split())
+    assert 'as one passage starting with "Fixed data:"' in prompt
+    assert "Never summarize it" in prompt
+    assert "exactly as the page shows it" in prompt
+    assert "unless the request asks for different formats" in prompt
+    assert "one criterion per field" in prompt
+
+
 def test_prompt_examples_are_valid_requirements():
     examples = [line for line in PROMPT.splitlines() if line.startswith('{"id"')]
     assert len(examples) == 2
