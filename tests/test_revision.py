@@ -180,6 +180,19 @@ class TestSuccessfulRevision(RevisionAgentTestBase):
         self.assertEqual(result["files"][0]["content"], INDEX_HTML)
         self.assertIn('data-testid="todo-input"', logs.output[0])
 
+    def test_no_change_for_a_stylesheet_is_not_questioned(self):
+        # The Developer asks again about unstyled dynamic elements; a revision must not.
+        files = [dict(f, content="body { margin: 0; }") if f["path"] == "style.css" else
+                 dict(f, content=f["content"] + "\nconst row = document.createElement('div');\nrow.className = 'bare';")
+                 if f["path"] == "app.js" else f for f in CURRENT_FILES]
+        review = {"approved": False, "issues": [{"id": "RV-1", "severity": "low", "file": "style.css", "paths": ["style.css"],
+                                                 "description": "Spacing"}]}
+        llm = FakeLLM({"style.css": None})
+        with self.assertNoLogs("agents.file_generation", "WARNING"):
+            result = RevisionAgent(llm).run(self.requirements, self.architecture, files, {"passed": True, "cases": [], "errors": []}, review)
+        self.assertEqual(llm.requested, ["style.css"])
+        self.assertEqual(result["changed_paths"], [])
+
     def test_raw_code_needs_no_escaping(self):
         js = 'const s = "a \\"quoted\\" {{X}}";\nconst re = /\\d+\\n/;'
         result = self.run_agent(FakeLLM({"index.html": None, "app.js": js}))

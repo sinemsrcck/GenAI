@@ -51,7 +51,7 @@ HTML = """<!DOCTYPE html>
 <form id="todo-form"><input id="todo-input" data-testid="todo-input" aria-label="Task">
 <button data-testid="add-btn">Add "now"</button></form>
 <ul id="todo-list" data-testid="todo-list"></ul><script src="app.js"></script></body></html>"""
-CSS = ".page { margin: 0; }\n.done::after { content: \"\\2713\"; }"
+CSS = ".page { margin: 0; }\n.row { display: flex; }\n.done::after { content: \"\\2713\"; }"
 JS = """const list = document.getElementById('todo-list');
 function addRow(text) {
   const row = document.createElement('li');

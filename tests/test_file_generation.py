@@ -19,6 +19,7 @@ from agents.file_generation import (
     parse_file_output,
     test_id_findings,
     test_id_status,
+    unstyled_elements,
     unused_file_findings,
 )
 from core.llm import LLMIncompleteResponseError, LLMRequestError, LLMTruncatedResponseError
@@ -437,6 +438,131 @@ function other() { const li = document.createElement('li'); document.querySelect
         self.assertIn("=== store.js ===", text)
         self.assertIn("=== index.html (names only) ===\nelement ids: one", text)
         self.assertIn("=== util.js (names only) ===\nfunctions: util()", text)
+
+
+class TestOpenPointsOfTheOldFile(unittest.TestCase):
+    """generate_file(check_no_change=...): a first NO CHANGE is questioned once."""
+    NO_CHANGE = "<<<NO CHANGE app.css>>>"
+    OPEN = [Finding("no rule for .card", minor=True)]
+
+    def run_with(self, *answers, check=None, open_points=None):
+        self.llm = mock.Mock(side_effect=list(answers))
+        return generate_file(self.llm, "PROMPT", "app.css", allow_no_change=True, check=check,
+                             check_no_change=lambda: self.OPEN if open_points is None else open_points)
+
+    def kept(self, *answers, **kwargs):
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            self.assertIsNone(self.run_with(*answers, **kwargs))
+        self.assertIn("existing file kept with 1 unconfirmed finding(s): no rule for .card", logs.output[-1])
+        self.assertEqual(self.llm.call_count, 2)
+
+    def test_second_no_change_keeps_the_old_file_with_a_warning(self):
+        self.kept(self.NO_CHANGE, self.NO_CHANGE)
+        retry = self.llm.call_args_list[1].args[0]
+        self.assertIn("YOU ANSWERED NO CHANGE, BUT THESE POINTS ARE STILL OPEN:\n- no rule for .card", retry)
+        self.assertIn("answer NO CHANGE again", retry)
+        self.assertNotIn("your previous version is kept", retry)  # there is no version of this run to keep
+
+    def test_old_file_survives_every_bad_retry(self):
+        must = lambda content: [Finding("broken", required=True)]  # noqa: E731
+        worse = lambda content: [Finding("removed styles")]  # noqa: E731
+        for answer, check in ((TimeoutError("slow"), None), ("garbage", None), (LLMTruncatedResponseError("limit"), None),
+                              (file_answer("app.css", "x"), must), (file_answer("app.css", "x"), worse)):
+            with self.subTest(answer=answer, check=check):
+                self.kept(self.NO_CHANGE, answer, check=check)
+
+    def test_fixed_by_the_retry(self):
+        with self.assertNoLogs("agents.file_generation", "WARNING"):
+            self.assertEqual(self.run_with(self.NO_CHANGE, file_answer("app.css", ".card{}")), ".card{}")
+
+    def test_no_open_points_cost_nothing(self):
+        with self.assertNoLogs("agents.file_generation", "WARNING"):
+            self.assertIsNone(self.run_with(self.NO_CHANGE, open_points=[]))
+        self.assertEqual(self.llm.call_count, 1)
+
+    def test_retry_budget_is_shared_with_an_unreadable_answer(self):
+        self.kept("garbage", self.NO_CHANGE)
+
+    def test_new_version_is_still_kept_by_no_change_in_the_retry(self):
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            result = self.run_with(file_answer("app.css", "new"), self.NO_CHANGE, check=lambda content: self.OPEN)
+        self.assertEqual(result, "new")
+        self.assertIn("accepted with 1 unconfirmed", logs.output[0])
+        self.assertIn("your previous version is kept", self.llm.call_args_list[1].args[0])
+
+    def test_minor_findings_never_win_over_lost_code(self):
+        findings = {"v1": self.OPEN * 3, "v2": [Finding("removed styles")]}
+        with self.assertLogs("agents.file_generation", "WARNING"):
+            self.assertEqual(self.run_with(*(file_answer("app.css", v) for v in findings), check=findings.get), "v1")
+
+
+class TestUnstyledElements(unittest.TestCase):
+    ROW = "const row = document.createElement('div');\nrow.className = 'row';\nlist.append(row);\n"
+
+    def found(self, js, css=""):
+        return unstyled_elements([js], css)
+
+    def test_elements_and_states(self):
+        self.assertEqual(self.found(self.ROW), ["div.row"])
+        self.assertEqual(self.found(self.ROW, ".row { padding: 1rem }"), [])
+        self.assertEqual(self.found(self.ROW + "row.classList.toggle('open', isOpen);", ".row { gap: 1px }"), [".open"])
+        self.assertEqual(self.found("list.innerHTML = `<button class=\"pick\">x</button>`;"), ["button.pick"])
+        self.assertEqual(self.found("const b = document.createElement('button');\nb.className = `pick ${on ? 'chosen' : ''}`;"),
+                         ["button.pick.chosen"])
+
+    def test_classes_without_a_visible_job_are_no_candidates(self):
+        cases = {
+            "utility next to a styled class": ("row.className = 'card mt-2';", ".card { padding: 1px }"),
+            "js- prefix": ("row.className = 'js-row'; row.classList.add('js-ready');", ""),
+            "hook that the script looks up": ("row.className = 'row';\nroot.querySelectorAll('.row');", ""),
+            "state that the script reads back": ("row.classList.add('loaded');\nif (row.classList.contains('loaded')) go();", ""),
+            "built class name": ("row.className = `badge-${kind}`;", ""),
+            "styled variant of a built name": ("row.className = 'badge-' + kind;", ".badge-high { color: red }"),
+            "no class": ("row.textContent = 'x';", ""),
+            "only removed": ("row.classList.remove('loading');", ""),
+            "styled by its id": ("row.id = 'toast'; row.className = 'toast-box';", "#toast { padding: 1px }"),
+        }
+        for name, (js, css) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.found("const row = document.createElement('div');\n" + js, css), [])
+
+    def test_semantic_parts_of_a_group_are_no_candidates(self):
+        js = self.ROW + ("const info = document.createElement('div');\ninfo.className = 'row-info';\nrow.append(info);\n"
+                         "const date = document.createElement('span');\ndate.className = 'row-date';\ninfo.append(date);\n")
+        self.assertEqual(self.found(js, ".row { padding: 1px }"), [])
+        self.assertEqual(self.found(js), ["div.row"])  # the group is reported once
+        markup = "box.innerHTML = `<div class=\"card\"><div class=\"card-body\"><p class=\"lead\">x</p></div></div>`;"
+        self.assertEqual(self.found(markup), ["div.card"])
+
+    def test_control_counts_even_if_it_is_looked_up_or_nested(self):
+        js = self.ROW + ("const del = document.createElement('button');\ndel.className = 'del';\nrow.append(del);\n"
+                         "list.querySelector('.del').focus();")
+        self.assertEqual(self.found(js, ".row { padding: 1px }"), ["button.del"])
+
+    def test_styled_by_its_tag(self):
+        js = "const b = document.createElement('button');\nb.className = 'pick';"
+        for css in ("button { padding: 1rem }", "input, button { background: red }", ".box > button { border: 1px solid }",
+                    ":where(button, a) { padding: 1px }", "button:not(.plain) { border: 1px solid }",
+                    "@supports (gap: 1px) { button { padding: 1px } }"):
+            with self.subTest(css):
+                self.assertEqual(self.found(js, css), [])
+
+    def test_tag_rules_that_are_no_base_style(self):
+        js = "const b = document.createElement('button');\nb.className = 'pick';"
+        for css in ("button:focus-visible { outline: 3px solid; padding: 1px }", "button:hover { background: red }",
+                    "button::before { padding: 1px }", "button { font: inherit; border: none; padding: 0 }",
+                    "@media (max-width: 600px) { button { padding: 1rem } }", "button.other { padding: 1rem }",
+                    "button .icon { padding: 1rem }", "* { padding: 1px }"):
+            with self.subTest(css):
+                self.assertEqual(self.found(js, css), ["button.pick"])
+
+    def test_compared_values_are_no_classes(self):
+        js = ("el.classList.toggle('hidden', view !== 'quiz');\nel.classList.toggle('active', 'home' === view);\n"
+              "el.classList.add(kind === 'x' ? 'good' : 'bad');\nel.classList.replace('old', 'new');")
+        self.assertEqual(file_interface("a.js", js).classes, {"hidden", "active", "good", "bad", "old", "new"})
+        self.assertIn("classes it switches: active, bad, good, hidden, new, old", fg._style_interface(js))
+        row = "const row = document.createElement('div');\nrow.className = mode === 'grid' ? 'tile' : 'line';"
+        self.assertEqual(self.found(row), ["div.tile.line"])
 
 
 if __name__ == "__main__":

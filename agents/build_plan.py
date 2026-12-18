@@ -23,8 +23,11 @@ from agents.file_generation import (
     link_findings,
     loaded_files,
     normalize_path,
+    script_text,
+    style_text,
     test_id_findings,
     test_id_status,
+    unstyled_elements,
     unused_file_findings,
 )
 
@@ -238,11 +241,29 @@ class BuildPlan:
         is asked whenever a file that the stylesheet serves has changed, or a criterion may be visual;
         it can answer that nothing needs to change.
         """
-        if self.always_style:
+        if self.always_style or self.unstyled(path, current):
             return True
-        pages = [p for p in self.html if p in current
-                 and (path in self.styles.get(p, []) or normalize_path(path) in loaded_files(p, current[p]))]
+        pages = self.styled_pages(path, current)
         return any(f["path"] in changed for p in pages for f in self.page_files(p, current))
+
+    def styled_pages(self, path: str, current: dict) -> list:
+        """Existing pages that load the stylesheet ``path`` or are planned to load it."""
+        return [p for p in self.html if p in current
+                and (path in self.styles.get(p, []) or normalize_path(path) in loaded_files(p, current[p]))]
+
+    def unstyled(self, path: str, current: dict) -> list:
+        """Elements and states created by scripts that no stylesheet of the app styles yet.
+
+        Of several stylesheets of a page, only the last one written in this run is asked, so that each
+        missing style is reported once and after all other stylesheets had their turn.
+        """
+        if file_kind(path) != "css":
+            return []
+        later = {page for p in self.pending(path) if file_kind(p) == "css" for page in self.styled_pages(p, current)}
+        pages = [p for p in self.styled_pages(path, current) if p not in later]
+        scripts = {f["path"]: script_text(f["path"], f["content"]) for p in pages for f in self.page_files(p, current)}
+        css = "\n".join(style_text(p, c) for p, c in current.items())
+        return unstyled_elements([scripts[p] for p in current if scripts.get(p)], css)
 
 
 def _as_files(current: dict) -> list:
@@ -342,13 +363,21 @@ def check_file(plan: BuildPlan, path: str, content: str, current: dict) -> list:
     Required: data-testid values that this run must provide, and existing ones that got lost.
     Unconfirmed findings that the previous version already had are not reported again, so they do
     not cost a retry in every run.
+    Missing styles are reported again: they may be new in this run although the stylesheet is not.
     """
     findings = _new_version_findings(plan, path, content, current)
     if path in plan.previous:
         known = set(_new_version_findings(plan, path, plan.previous[path], current))
         findings = [f for f in findings if f.required or f not in known]
         findings += _preservation_findings(plan, path, content, {**current, path: content})
+    findings += style_findings(plan, path, {**current, path: content})
     return list(dict.fromkeys(findings))
+
+
+def style_findings(plan: BuildPlan, path: str, current: dict) -> list:
+    """One unconfirmed finding per element or state that the stylesheet ``path`` should probably style."""
+    return [Finding(f"No stylesheet styles {name}, which a script creates or switches (fine only for a mere hook).", minor=True)
+            for name in plan.unstyled(path, current)]
 
 
 def _new_version_findings(plan: BuildPlan, path: str, content: str, current: dict) -> list:
