@@ -52,10 +52,14 @@ class FileOutputError(FileGenerationError):
 
 @dataclass(frozen=True)
 class Finding:
-    """A problem in valid output. ``required`` ones must be fixed; the others are only likely problems."""
+    """A problem in valid output. ``required`` ones must be fixed; the others are only likely problems.
+
+    ``minor`` ones count less than any other finding when two versions of a file are compared.
+    """
 
     message: str
     required: bool = False
+    minor: bool = False
 
 
 # --- Paths -------------------------------------------------------------------
@@ -176,6 +180,7 @@ def generate_file(
     *,
     check: Optional[Callable[[str], Iterable[Finding]]] = None,
     allow_no_change: bool = False,
+    check_no_change: Optional[Callable[[], list]] = None,
 ) -> Optional[str]:
     """Generate ``path`` with one LLM call, plus at most one retry. Returns the content.
 
@@ -186,10 +191,14 @@ def generate_file(
     An answer that was cut off (no end marker, or LLMTruncatedResponseError) is an invalid answer: it
     uses this same retry, with a request for shorter code.
 
-    Returns None only for a NO CHANGE answer with ``allow_no_change=True``. An LLM call that fails is
-    never retried here; its exception is kept as ``__cause__``.
+    Returns None only for a NO CHANGE answer with ``allow_no_change=True``: the caller keeps its old file.
+    NO CHANGE as the retry's answer keeps a first version that has no required findings instead. An LLM
+    call that fails is never retried here; its exception is kept as ``__cause__``.
+
+    ``check_no_change()`` returns open points of the old file. With it, a first NO CHANGE answer uses the
+    same single retry to ask about them. These points never fail the file: the old one stays usable.
     """
-    usable = []  # (number of findings, content) of answers without required findings
+    usable = []  # (rank, content, findings) of answers without required findings; content None = the old file
     problems = []
 
     for attempt in (1, 2):
@@ -209,23 +218,32 @@ def generate_file(
             raise
         else:
             if content is None:
-                return None
-            findings = list(check(content)) if check is not None else []
+                if usable:
+                    break  # "no change" to the first version, not to the old file
+                if problems and last_error is None:
+                    _logger.warning("%s: the retry answered NO CHANGE; the rejected version is dropped: %s",
+                                    path, problems[0])
+                    return None
+                findings = list(check_no_change()) if check_no_change is not None else []
+            else:
+                findings = list(check(content)) if check is not None else []
             if not findings:
                 return content
-            if not any(f.required for f in findings):
-                usable.append((len(findings), content, findings))
+            if content is None or not any(f.required for f in findings):
+                usable.append((_rank(findings), content, findings))
             messages = [f.message for f in findings]
             problems.append("; ".join(messages))
-            retry_prompt = _retry_prompt(prompt, messages, previous=content, path=path)
+            retry_prompt = _no_change_retry_prompt(prompt, messages) if content is None else _retry_prompt(
+                prompt, messages, previous=content, path=path, allow_no_change=allow_no_change)
             last_error = None
         if attempt == 1:
             prompt = retry_prompt
 
     if usable:
         # Fewest findings wins; on a tie the later version.
-        count, content, findings = min(reversed(usable), key=lambda item: item[0])
-        _logger.warning("%s: accepted with %d unconfirmed finding(s): %s", path, count,
+        _, content, findings = min(reversed(usable), key=lambda item: item[0])
+        _logger.warning("%s: %s with %d unconfirmed finding(s): %s", path,
+                        "existing file kept" if content is None else "accepted", len(findings),
                         "; ".join(f.message for f in findings))
         return content
     if last_error is not None and isinstance(last_error.__cause__, shared_llm.LLMTruncatedResponseError):
@@ -233,6 +251,12 @@ def generate_file(
     raise FileGenerationError(
         f"{path}: output was still invalid after one retry: {problems[1]} (first attempt: {problems[0]})"
     ) from last_error
+
+
+def _rank(findings: list) -> tuple:
+    """Sorts versions of a file: first by likely defects, then by minor findings."""
+    minor = sum(f.minor for f in findings)
+    return len(findings) - minor, minor
 
 
 def _call(llm: LLMCallable, prompt: str) -> str:
@@ -246,7 +270,7 @@ def _call(llm: LLMCallable, prompt: str) -> str:
 
 
 def _retry_prompt(prompt: str, problems: list, *, truncated: bool = False,
-                  previous: Optional[str] = None, path: str = "") -> str:
+                  previous: Optional[str] = None, path: str = "", allow_no_change: bool = False) -> str:
     listed = "\n".join(f"- {p}" for p in problems)
     if len(listed) > _MAX_ERROR_CHARS:
         listed = listed[:_MAX_ERROR_CHARS] + "..."
@@ -260,9 +284,25 @@ def _retry_prompt(prompt: str, problems: list, *, truncated: bool = False,
                      "keep fixed data complete: every item and value, in the same order.")
     elif previous is not None:
         parts.append("Fix these problems and keep everything else as it is.")
+        if allow_no_change:
+            parts.append("If you answer NO CHANGE now, your previous version is kept, unless it still has a required "
+                         "problem (such as a removed data-testid); then it is rejected.")
     parts.append("Answer again with the complete file, from the first marker line to the last one, "
                  "following every rule above.")
     return "\n\n".join(parts)
+
+
+def _no_change_retry_prompt(prompt: str, problems: list) -> str:
+    listed = "\n".join(f"- {p}" for p in problems)
+    if len(listed) > _MAX_ERROR_CHARS:
+        listed = listed[:_MAX_ERROR_CHARS] + "..."
+    return "\n\n".join([
+        prompt,
+        f"YOU ANSWERED NO CHANGE, BUT THESE POINTS ARE STILL OPEN:\n{listed}",
+        "Check each point. If any of them needs a change in this file, answer with the complete file, from the first "
+        "marker line to the last one, and keep everything else as it is. If none does, answer NO CHANGE again; the "
+        "existing file is then kept.",
+    ])
 
 
 # --- What a file offers to and needs from other files -------------------------------------
@@ -316,7 +356,8 @@ _JS_TEST_ID = re.compile(rf"data-testid(?:{_Q})?\]?\s*[=,:]\s*{_Q}{_NAME}{_Q}|da
 _JS_ID = re.compile(rf"\.id\s*=\s*{_Q}{_NAME}{_Q}|{_Q}id{_Q}\s*,\s*{_Q}{_NAME}{_Q}|\bid\s*[=:]\s*{_Q}{_NAME}{_Q}")
 _JS_LOOKUP = re.compile(rf"getElementById\(\s*{_Q}{_NAME}{_Q}\s*\)|querySelector\(\s*{_Q}#{_NAME}{_Q}\s*\)")
 _JS_CLASS = re.compile(rf"className\s*\+?=\s*{_Q}([^\"'`$]*)|{_Q}class{_Q}\s*,\s*{_Q}([^\"'`$]*)|\bclass={_Q}([^\"'`$]*)")
-_JS_CLASS_LIST = re.compile(r"classList\.(?:add|remove|toggle|replace)\(([^)]*)\)")
+_JS_CLASS_LIST = re.compile(r"classList\.(add|remove|toggle|replace)\(([^)]*)\)")
+_JS_COMPARED = re.compile(rf"[=!]==?\s*{_Q}[^\"'`\n]*{_Q}|{_Q}[^\"'`\n]*{_Q}\s*[=!]==?")
 _JS_FUNCTION = re.compile(r"^ {0,4}(?:export\s+)?(?:async\s+)?function\s+([\w$]+\s*\([^)\n]*\))", re.MULTILINE)
 # A test id that is built from parts cannot be followed by these patterns.
 _JS_BUILT_TEST_ID = re.compile(
@@ -326,13 +367,23 @@ _JS_READ_ONLY = re.compile(r"(?:getElementById|getElementsByClassName|querySelec
                            r"classList\.\w+)\([^)]*\)|className\s*\+?=\s*[^;\n]*")
 
 
+def _switched_classes(code: str, methods: Iterable[str] = ("add", "remove", "toggle", "replace")) -> set:
+    """Classes passed to classList calls. Values that are only compared ("view !== 'quiz'") are no classes."""
+    names = set()
+    for method, args in _JS_CLASS_LIST.findall(code):
+        if method in methods:
+            args = _JS_COMPARED.sub(" ", args)
+            # The second argument of toggle() is a condition.
+            names.update(re.findall(r"[\"'`]([\w-]+)[\"'`]", args.split(",")[0] if method == "toggle" else args))
+    return names
+
+
 def _scan_js(code: str, found: FileInterface) -> None:
     for pattern, target in ((_JS_TEST_ID, found.test_ids), (_JS_ID, found.ids), (_JS_LOOKUP, found.id_lookups)):
         target.update(g for m in pattern.finditer(code) for g in m.groups() if g)
     for m in _JS_CLASS.finditer(code):
         found.classes.update(" ".join(g for g in m.groups() if g).replace("\\", " ").split())
-    for m in _JS_CLASS_LIST.finditer(code):
-        found.classes.update(re.findall(r"[\"'`]([\w-]+)[\"'`]", m.group(1)))
+    found.classes.update(_switched_classes(code))
     found.functions.extend(_JS_FUNCTION.findall(code))
 
 
@@ -359,10 +410,18 @@ def file_interface(path: str, content: str) -> FileInterface:
     return found
 
 
-def _script_text(path: str, content: str) -> str:
+def script_text(path: str, content: str) -> str:
     if file_kind(path) == "js":
         return content
     return "\n".join(_scan_html(content).inline_js) if file_kind(path) == "html" else ""
+
+
+def style_text(path: str, content: str) -> str:
+    """The CSS of a stylesheet, or of the <style> elements of a page."""
+    if file_kind(path) == "css":
+        return content
+    return "\n".join(re.findall(r"<style\b[^>]*>(.*?)</style>", content, re.DOTALL | re.IGNORECASE)) \
+        if file_kind(path) == "html" else ""
 
 
 # --- Consistency checks ---------------------------------------------------------------------
@@ -376,7 +435,7 @@ def test_id_status(files: list, test_ids: Iterable[str]) -> dict:
     present = set()
     for f in files:
         present |= file_interface(f["path"], f["content"]).test_ids
-    code = "\n".join(_script_text(f["path"], f["content"]) for f in files)
+    code = "\n".join(script_text(f["path"], f["content"]) for f in files)
     built = _JS_BUILT_TEST_ID.search(code) is not None
     setting_code = _JS_READ_ONLY.sub(" ", code)
     status = {}
@@ -523,7 +582,7 @@ def _style_interface(code: str) -> str:
         elements[".".join([tag, *dict.fromkeys(classes)])] = None
     for tag, classes in _JS_MARKUP.findall(code):
         elements[".".join([tag, *classes.split()])] = None
-    switched = {c for call in _JS_CLASS_LIST.findall(code) for c in re.findall(r"[\"'`]([\w-]+)[\"'`]", call)}
+    switched = _switched_classes(code)
     attributes = set(_JS_ATTRIBUTE.findall(code)) - {"data-testid"}
     attributes |= {a for a in ("hidden", "disabled") if re.search(rf"\.{a}\s*=[^=]", code)}
     lines = []
@@ -534,6 +593,141 @@ def _style_interface(code: str) -> str:
         if values:
             lines.append(f"{label}: {', '.join(values)}")
     return "\n".join(lines)
+
+
+# --- Elements and states without a style ---------------------------------------------------------
+
+# Text elements look right with the style they inherit; controls never do.
+_TEXT_TAGS = {"a", "abbr", "b", "br", "caption", "code", "em", "h1", "h2", "h3", "h4", "h5", "h6", "i", "label", "legend",
+              "mark", "option", "p", "small", "span", "strong", "sub", "sup", "time"}
+_CONTROL_TAGS = {"button", "input", "select", "textarea"}
+_JS_ASSIGNED_CLASS = r"(?:className\s*\+?=|classList\.add\(|setAttribute\(\s*[\"'`]class[\"'`]\s*,)[^;\n]*"
+_JS_INSERT = re.compile(r"(?<![\w$.])([\w$]+)\.(?:append|appendChild|prepend|insertBefore|replaceChildren)\(([^;\n]*)")
+_VISIBLE_STYLE = re.compile(r"(?:^|;)\s*(?:background|border|padding|margin|box-shadow|display|gap|grid|flex)[\w-]*\s*:"
+                            r"\s*([^;]+)")
+_RESET_VALUE = re.compile(r"(?:(?:0(?:px|r?em|%)?|none|inherit|initial|unset|revert|transparent|auto)\s*)+(?:!important)?\s*")
+
+
+def _tag_styles(css: str) -> set:
+    """Tags that get a visible base style from a rule such as ``li { ... }`` or ``.list li { ... }``.
+
+    Not enough are: one state or pseudo-element (``button:hover``), a rule for some screens only (@media),
+    and a rule that only resets defaults (``button { font: inherit }``).
+    """
+    tags = set()
+    for context, selector, body in _css_rules(css):
+        if any(c.startswith(("@media", "@container", "@keyframes", "@-")) for c in context) \
+                or all(_RESET_VALUE.fullmatch(v) for v in _VISIBLE_STYLE.findall(body)):
+            continue
+        selector = re.sub(r":not\([^()]*\)", "", selector)
+        selector = re.sub(r":(?:is|where)\(([^()]*)\)", r"\1", selector)
+        for part in selector.split(","):
+            last = re.split(r"[\s>+~]+", part.strip())[-1]
+            if re.fullmatch(r"[a-z][a-z0-9]*", last):
+                tags.add(last)
+    return tags
+
+
+def _class_targets(css: str) -> set:
+    """(tag, id, classes) of the element that each selector with a class styles: its last part.
+
+    ``.list .row.done:hover`` styles an element with both row and done, not the list. Whether the element
+    really is inside the list is unknown here, so the parts before the last one are ignored.
+    """
+    targets = set()
+    for context, selector, _ in _css_rules(css):
+        parent = ""
+        for part in [c for c in context if not c.startswith("@")] + [selector]:  # nested rules: "&.done"
+            parent = part.replace("&", f":is({parent})") if parent else part
+        waiting = [re.sub(r"\[[^\]]*\]", "", parent)]
+        while waiting:
+            text = waiting.pop()
+            call = re.search(r":([\w-]+)\(([^()]*)\)", text)
+            if call:  # :is(.a, .b) stands for each of them; :not(...), :nth-child(...) name no class of the element
+                options = call.group(2).split(",") if call.group(1) in ("is", "where") else [""]
+                waiting += [text[:call.start()] + option.strip() + text[call.end():] for option in options]
+                continue
+            for part in text.split(","):
+                last = re.split(r"[\s>+~]+", part.strip())[-1]
+                classes = frozenset(re.findall(r"\.([A-Za-z_][\w-]*)", last))
+                if classes:
+                    tag, element_id = re.match(r"[A-Za-z][\w-]*", last), re.search(r"#([\w-]+)", last)
+                    targets.add((tag.group().lower() if tag else "", element_id.group(1) if element_id else "", classes))
+    return targets
+
+
+def _is_styled(tag: str, element_id: str, classes: list, targets: set) -> bool:
+    """Whether one of the ``targets`` fits the element, which needs all classes of that selector part."""
+    built = tuple(c for c in classes if c[-1] in "-_")  # "badge-" + kind: any .badge-... may be the one
+    return any(t in ("", tag) and i in ("", element_id) and all(c in classes or (built and c.startswith(built)) for c in wanted)
+               for t, i, wanted in targets)
+
+
+def _dynamic_elements(code: str):
+    """Yield (tag, classes, element id, nested) for elements with a literal class that a script creates.
+
+    ``nested``: it is put into another created element with a class, which carries the look of the group.
+    """
+    created = []
+    matches = list(_JS_CREATED.finditer(code))
+    for i, m in enumerate(matches):
+        name, tag = m.groups()
+        end = next((n.start() for n in matches[i + 1:] if n.group(1) == name), len(code))
+        own = code[m.end():end]
+        text = "\n".join(re.findall(rf"(?<![\w$.]){re.escape(name)}\.{_JS_ASSIGNED_CLASS}", own))
+        text = re.sub(r"setAttribute\(\s*[\"'`]class[\"'`]\s*,", " ", _JS_COMPARED.sub(" ", text))
+        classes = [c for literal in re.findall(r"[\"'`]([^\"'`$]*)[\"'`$]", text) for c in literal.split()
+                   if re.fullmatch(r"[A-Za-z_][\w-]*", c)]
+        ids = re.findall(rf"(?<![\w$.]){re.escape(name)}\.id\s*=\s*{_Q}{_NAME}{_Q}", own)
+        created.append((m.start(), end, name, tag, list(dict.fromkeys(classes)), ids[0] if ids else ""))
+    for start, end, name, tag, classes, element_id in created:
+        if classes:
+            parents = [(start + m.start(), m.group(1)) for m in _JS_INSERT.finditer(code[start:end])
+                       if re.search(rf"(?<![\w$.]){re.escape(name)}(?![\w$])", m.group(2))]
+            nested = any(c[2] == parent and c[0] < at < c[1] and c[4] for at, parent in parents for c in created)
+            yield tag, classes, element_id, nested
+    for m in _JS_MARKUP.finditer(code):
+        element_id = re.search(rf"\bid={_Q}{_NAME}{_Q}", code[m.start():code.find(">", m.start()) + 1])
+        outer = re.search(r"[\"'`]\s*$", code[:m.start()][-200:]) is not None
+        yield m.group(1), m.group(2).split(), element_id.group(1) if element_id else "", not outer
+
+
+def unstyled_elements(scripts: Iterable[str], css: str) -> list:
+    """Elements ("button.option") and states (".selected") that the ``scripts`` use and ``css`` does not style.
+
+    A cautious guess from names: a class without a rule is normal (hooks, semantic names), so only elements
+    that get no style at all are listed, and no texts, nested wrappers, "js-" classes or built class names.
+    A class that the script also looks up may be a mere hook; it only counts on a control.
+    """
+    styled = file_interface("all.css", css).classes
+    css_ids = set(re.findall(r"#([A-Za-z_][\w-]*)", re.sub(r"/\*.*?\*/|\{[^{}]*\}", " ", css, flags=re.DOTALL)))
+    tags, targets = _tag_styles(css), _class_targets(css)
+    code = "\n".join(scripts)
+    looked_up = {c for _, s in _JS_SELECTOR.findall(code) for c in re.findall(r"\.([A-Za-z_][\w-]*)", s)}
+    looked_up |= {c for names in re.findall(rf"(?:classList\.contains|getElementsByClassName)\(\s*{_Q}([^\"'`]*)", code)
+                  for c in names.split()}
+    found, listed = {}, set()
+
+    def may_need_style(name):
+        return not name.startswith("js-") and name[-1] not in "-_"
+
+    for script in scripts:
+        for tag, classes, element_id, nested in _dynamic_elements(script):
+            control = tag in _CONTROL_TAGS
+            if tag in tags or element_id in css_ids or (not control and (nested or tag in _TEXT_TAGS)):
+                continue
+            # Not just any rule with one of its names: ".count.correct" does not style an "item correct".
+            if _is_styled(tag, element_id, classes, targets):
+                continue
+            names = [c for c in classes if may_need_style(c)]
+            if names and (control or not set(names) <= looked_up):
+                found[".".join([tag, *names])] = None
+                listed.update(names)
+    for script in scripts:
+        for name in sorted(_switched_classes(script, ("add", "toggle", "replace"))):
+            if may_need_style(name) and name not in styled | looked_up | listed:
+                found[f".{name}"] = None
+    return list(found)
 
 
 _MAX_DESIGN_CHARS = 4000

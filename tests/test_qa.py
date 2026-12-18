@@ -142,6 +142,17 @@ class TestPrompt(QAAgentTestBase):
         self.assertIn("not assert_visible, which passes even if that display is still showing the old or wrong value", self.prompt)
         self.assertIn("needs this at every place it names, not only the one you directly edited", self.prompt)
 
+    def test_prompt_warns_against_clicking_a_hidden_element(self):
+        # Quizora's AC-8 finding: QA clicked a nav link that is correctly hidden for a
+        # logged-out user instead of asserting its absence, so the case just timed out.
+        self.assertIn('never "click", "fill", "check", "uncheck", "press" or any other action', self.prompt)
+        self.assertIn("in neither case is it evidence of a bug", self.prompt)
+        # Self-audit: the same failure mode happens for a disabled control, not just a
+        # hidden one - Playwright's click()/fill() also times out waiting for it to
+        # become actionable. assert_disabled must be named as the correct check for it.
+        self.assertIn('"assert_disabled".', self.prompt)
+        self.assertIn("Present but disabled", self.prompt)
+
     def test_prompt_sent_to_llm(self):
         llm = mock.Mock(return_value=response(self.valid_cases))
         QAAgent(llm).run(self.requirements, self.architecture)

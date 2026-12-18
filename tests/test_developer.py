@@ -51,7 +51,7 @@ HTML = """<!DOCTYPE html>
 <form id="todo-form"><input id="todo-input" data-testid="todo-input" aria-label="Task">
 <button data-testid="add-btn">Add "now"</button></form>
 <ul id="todo-list" data-testid="todo-list"></ul><script src="app.js"></script></body></html>"""
-CSS = ".page { margin: 0; }\n.done::after { content: \"\\2713\"; }"
+CSS = ".page { margin: 0; }\n.row { display: flex; }\n.done::after { content: \"\\2713\"; }"
 JS = """const list = document.getElementById('todo-list');
 function addRow(text) {
   const row = document.createElement('li');
@@ -255,6 +255,32 @@ class TestPrompt(DeveloperAgentTestBase):
             self.assertIn(text, self.js)
             for prompt in (self.html, self.css):
                 self.assertNotIn(text, prompt)
+
+    def test_option_text_rule_only_where_elements_are_created(self):
+        for text in ("When several controls share one data-testid and are told apart by their visible text",
+                     "put the id on the element whose whole text is exactly that option's text",
+                     "never the input, which has no text",
+                     "Keep the native input, its label and its keyboard use",
+                     "Show the option text exactly as REQUIREMENTS state it",
+                     "such as the checkbox in a list row: its id stays on the input"):
+            self.assertIn(text, self.html)
+            self.assertIn(text, self.js)
+            self.assertNotIn(text, self.css)
+        # The earlier test id and label rules are still there.
+        self.assertIn("Every form control needs a visible or visually hidden <label>", self.html)
+        self.assertIn("put the text id on the element that contains only that text", self.html)
+        self.assertIn("Put a text or number id on the element that contains only that text or number", self.js)
+
+    def test_number_format_follows_the_criterion(self):
+        for text in ("Show a number in the format that its acceptance criterion states",
+                     "keep a stated percent sign, unit or ratio (80%, 2 of 5) inside that element",
+                     "Add no label, unit or other text that the criterion does not state",
+                     "are a label and stay outside",
+                     "If no format is stated, show only the number, without a label or unit"):
+            self.assertIn(text, self.html)
+            self.assertIn(text, self.js)  # values that scripts create or update
+            self.assertNotIn(text, self.css)
+        self.assertNotIn("The same applies to a displayed number: only the number", self.html)  # contradicted "80%"
 
     def test_design_rules_kept(self):
         for text in (":focus-visible", "prefers-reduced-motion", "4.5:1", "at least 3:1", "Never show a state by color alone",

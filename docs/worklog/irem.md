@@ -1,3 +1,30 @@
+## 2026-12-18 – Demo suite süre bütçesi ölçeklendi
+- **Sorun:** Seray'ın bulgusu: `TEST_SUITE_SECONDS_PER_CASE` varsayılan 0 (kapalı), tarayıcı suite bütçesi sabit 120s — kümülatif regresyon case'leri F-3/F-4'e kadar büyüdükçe (ve kural 12 her case'i kendi kaydını yaptığı için yavaşlattığı için) bütçe dolup `core/orchestrator.py`'nin anında `_StopProject("Browser test suite time budget reached.")` atmasına yol açabiliyordu — Seray'ın orchestrator seviyesindeki "tek şey bütün projeyi durduruyor" bulgusunun başka bir boyutu.
+- **Yapılan:** `setup_demo.sh` ve `setup_demo.ps1`'e `TEST_SUITE_SECONDS_PER_CASE=10` eklendi, `PROJECT_TIMEOUT_SECONDS=1800`'ün yanına. Kod değişikliği yok, sadece demo ortam değişkeni.
+- **Dosyalar:** `setup_demo.sh`, `setup_demo.ps1`
+- **Commit / PR:** 2700d9b / ? (branch `irem/demo-suite-time-budget`, merge bekleniyor)
+- **Test:** Python kodu değişmedi, test gerektirmiyor.
+- **Risk / not:** Yok.
+- **Limitation (rapor için):** Bu, Seray'ın "tek şey tüm projeyi durduruyor" bulgusunun ikinci bir örneği — asıl çözüm (feature bazlı/no-progress'te durmama) Ceren'in alanında.
+
+## 2026-12-18 – Disabled kontrollere aksiyon denemek de aynı şekilde timeout'a düşer
+- **Sorun:** Kendi kendimi denetlerken (AC-8/gizli link bulgusundan yola çıkarak): `click`/`fill`/`check` gibi aksiyonlar sadece gizli değil, **disabled** elemanlarda da aynı şekilde timeout'a düşüyor (Playwright'ın actionability kontrolü ikisini de bekliyor) — henüz gerçek bir koşuda görülmedi ama gerçek tarayıcıda doğruladım.
+- **Yapılan:** `prompts/qa.txt` kural 13 genişletildi: "hidden/removed → assert_hidden/assert_no_text/assert_count 0" ve "disabled → assert_disabled" ayrı ayrı belirtildi.
+- **Dosyalar:** `prompts/qa.txt`, `tests/test_qa.py`, `tests/test_runner.py` (`TestActionTimesOutOnHiddenOrDisabled`)
+- **Commit / PR:** a09b28f / #91 (merge edildi)
+- **Test:** `pytest -q` tam suite: 1012 passed, 2 skipped, 0 failed.
+- **Risk / not:** Yok.
+- **Limitation (rapor için):** -
+
+## 2026-12-18 – QA, gizli bir elemana tıklayarak erişilemezliğini kanıtlamaya çalışmamalı
+- **Sorun:** Gerçek koşuda (Quizora, F-1:TC-8/AC-8) giriş yapılmamışken gizli olan `nav-dashboard-link`'e QA tıklamaya çalışmış, doğru şekilde gizlenmiş olduğu için `step[0] (click) timed out` ile düşmüş — uygulama doğru davranıyor, test yanlış kurgulanmış.
+- **Yapılan:** `prompts/qa.txt`'e kural 13 eklendi: erişilemezliği kanıtlamak için asla aksiyon kullanılmaz, direkt `assert_hidden`/`assert_no_text`/`assert_count 0` kullanılır. Gerçek tarayıcıda birebir aynı hata imzasıyla tekrar ürettim.
+- **Dosyalar:** `prompts/qa.txt`, `tests/test_qa.py`
+- **Commit / PR:** a918a32 / #90 (merge edildi)
+- **Test:** `pytest -q` tam suite: 1003 passed, 2 skipped, 0 failed.
+- **Risk / not:** Yok.
+- **Limitation (rapor için):** -
+
 ## 2026-12-18 – Self-scoping "within" kuralı şema seviyesinde de uygulanıyor
 - **Sorun:** Kendi alanımı (QA/TestRunner) teslim öncesi baştan taradım. `agents/qa.py._validate_step` zaten `within.test_id == test_id`'yi reddediyordu (daha önceki bir bulgu, gerçek bir koşuda iki revizyon hakkını yakmıştı), ama `core/orchestrator.py` ayrıca `validate_output("test_cases", ...)` ile QA çıktısını şema seviyesinde de doğruluyor — `core/schemas.py`'deki `TestStep` bu kuralı hiç uygulamıyordu. Yani `agents/qa.py`'deki kontrol bir şekilde bozulsa/regresyona uğrasa, ikinci bir savunma katmanı yoktu.
 - **Yapılan:** `TestStep`'in mevcut `before`-validator'ına aynı kontrol eklendi (`within.test_id == test_id` reddediliyor), `agents/qa.py` ile aynı hata mesajı mantığı.

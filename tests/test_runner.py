@@ -757,5 +757,106 @@ class TestStepHasText(unittest.TestCase):
         self.assertIn("step[0] (click) timed out", report["cases"][0]["message"])
 
 
+def _options_page(markup):
+    """A radio group built from ``markup`` (with {text}) and a task row with a plain checkbox."""
+    options = "".join(markup.format(text=text) for text in ("Earth", "Mars"))
+    return [{"path": "index.html", "content": f"""<!DOCTYPE html><html><body>
+<fieldset><legend>Planet</legend>{options}</fieldset><p data-testid="picked"></p>
+<ul><li data-testid="task-item"><label><input type="checkbox" data-testid="task-check"><span>Buy milk</span></label></li></ul>
+<script>
+  document.querySelector('fieldset').addEventListener('change', function (event) {{
+    document.querySelector('[data-testid=picked]').textContent = event.target.value;
+  }});
+</script></body></html>"""}]
+
+
+class TestOptionTextPlacement(unittest.TestCase):
+    """Real Chromium: where the Developer prompts put the test id of an option with its own
+    text (developer_html.txt, developer_js.txt), so that has_text finds it."""
+
+    INPUT = '<input type="radio" name="planet" value="{text}">'
+    PICK = [{"op": "click", "test_id": "option", "has_text": "Mars"},
+            {"op": "assert_text", "test_id": "picked", "equals": "Mars"},
+            {"op": "assert_checked", "test_id": "option", "has_text": "Mars", "checked": True},
+            {"op": "assert_checked", "test_id": "option", "has_text": "Earth", "checked": False}]
+
+    def run_steps(self, markup, steps):
+        case = {"id": "TC-1", "criterion_id": "AC-1", "description": "d", "steps": steps}
+        return runner().run(_options_page(markup), [case])["cases"][0]
+
+    def test_id_on_the_label_or_its_text_selects_the_native_radio(self):
+        for markup in ('<label data-testid="option">' + self.INPUT + "<span>{text}</span></label>",
+                       "<label>" + self.INPUT + '<span data-testid="option">{text}</span></label>',
+                       "<label>" + self.INPUT + '<b>A</b> <span data-testid="option">{text}</span></label>'):
+            with self.subTest(markup=markup):
+                case = self.run_steps(markup, self.PICK)
+                self.assertEqual(case["status"], "passed", case["message"])
+
+    def test_id_on_the_input_or_next_to_a_prefix_is_not_found(self):
+        for markup in ("<label>" + self.INPUT.replace("<input", '<input data-testid="option"') + "{text}</label>",
+                       '<label data-testid="option">' + self.INPUT + "<b>A</b> {text}</label>"):
+            with self.subTest(markup=markup):
+                case = self.run_steps(markup, [{"op": "assert_count", "test_id": "option", "equals": 2},
+                                               {"op": "assert_count", "test_id": "option", "has_text": "Mars", "equals": 0}])
+                self.assertEqual(case["status"], "passed", case["message"])
+
+    def test_checkbox_in_a_list_row_keeps_its_id_on_the_input(self):
+        row = {"test_id": "task-item", "has_text": "Buy milk"}
+        case = self.run_steps("{text}", [
+            {"op": "check", "test_id": "task-check", "within": row},
+            {"op": "assert_checked", "test_id": "task-check", "checked": True},
+            {"op": "uncheck", "test_id": "task-check", "within": row},
+            {"op": "assert_checked", "test_id": "task-check", "checked": False},
+            {"op": "press", "test_id": "task-check", "key": "Space"},
+            {"op": "assert_checked", "test_id": "task-check", "checked": True}])
+        self.assertEqual(case["status"], "passed", case["message"])
+
+
+DISABLED_HTML = """<!DOCTYPE html>
+<html><body>
+<button data-testid="submit-btn" disabled>Submit</button>
+<input data-testid="locked-input" disabled>
+<input type="checkbox" data-testid="locked-check" disabled>
+<a data-testid="nav-link" hidden>Dashboard</a>
+</body></html>
+"""
+
+DISABLED_FILES = [{"path": "index.html", "content": DISABLED_HTML}]
+
+
+class TestActionTimesOutOnHiddenOrDisabled(unittest.TestCase):
+    """Self-audit, prompted by the AC-8 finding (clicking a hidden nav link instead of
+    asserting its absence): the same false-alarm timeout happens for a *disabled*
+    control, since Playwright's click()/fill()/check() also wait for actionability.
+    prompts/qa.txt rule 13 now names assert_disabled for this case too."""
+
+    def run_case(self, steps):
+        case = {"id": "TC-1", "criterion_id": "AC-1", "description": "d", "steps": steps}
+        return runner().run(DISABLED_FILES, [case])
+
+    def test_clicking_a_disabled_button_times_out(self):
+        report = self.run_case([{"op": "click", "test_id": "submit-btn"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("timed out", report["cases"][0]["message"])
+
+    def test_filling_a_disabled_input_times_out(self):
+        report = self.run_case([{"op": "fill", "test_id": "locked-input", "value": "x"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("timed out", report["cases"][0]["message"])
+
+    def test_checking_a_disabled_checkbox_times_out(self):
+        report = self.run_case([{"op": "check", "test_id": "locked-check"}])
+        self.assertFalse(report["passed"])
+        self.assertIn("timed out", report["cases"][0]["message"])
+
+    def test_assert_disabled_is_the_correct_check_instead(self):
+        report = self.run_case([{"op": "assert_disabled", "test_id": "submit-btn"}])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+    def test_assert_hidden_is_the_correct_check_for_a_hidden_link(self):
+        report = self.run_case([{"op": "assert_hidden", "test_id": "nav-link"}])
+        self.assertTrue(report["passed"], report["cases"][0]["message"])
+
+
 if __name__ == "__main__":
     unittest.main()

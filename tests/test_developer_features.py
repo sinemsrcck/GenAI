@@ -216,6 +216,18 @@ class TestFeatures(CatalogBase):
         for path in ("store.js", "catalog.js", "admin.js"):
             self.assertIn("If the app has several users or accounts", self.prompt(path))
 
+    def test_option_text_rule_reaches_every_feature(self):
+        rule = "put the id on the element whose whole text is exactly that option's text"
+        before = self.first()
+        for path in ("index.html", "store.js", "catalog.js"):
+            self.assertIn(rule, self.prompt(path))
+        self.assertNotIn(rule, self.prompt("style.css"))
+        self.run_turn(TURN_2, {"store.js": [no_change("store.js")], "catalog.js": [no_change("catalog.js")]},
+                      files=before, feature="F-2")
+        for path in ("index.html", "admin.html", "store.js", "catalog.js", "admin.js"):
+            self.assertIn(rule, self.prompt(path))
+        self.assertNotIn(rule, self.prompt("style.css"))
+
     def test_criteria_hidden_from_an_earlier_feature_arrive_unchanged_in_their_own(self):
         fixed = ('The form offers exactly these sizes, in this order: "Größe S", "M (½)", \'L\', 10.50, {{FILE_PATH}}; '
                  "total = net * 1.18 \\ rounded to 2 digits.\nDefault: M (½).")
@@ -295,6 +307,36 @@ class TestFeatures(CatalogBase):
         self.run_turn(TURN_2, {"catalog.js": [file_answer("catalog.js", CATALOG[:120] + "\n// 'product-item'")]},
                       files=before, feature="F-2")
         self.assertIn("much shorter", self.llm.prompts[self.llm.requested.index("catalog.js") + 1])
+
+    def test_no_change_in_the_retry_keeps_the_new_code(self):
+        new = CATALOG + "\nfunction added() { document.getElementById('maybe'); }"
+        special = {"catalog.js": [file_answer("catalog.js", new), no_change("catalog.js")]}
+        before = self.first()
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            files = self.run_turn(TURN_2, special, files=before, feature="F-2")
+        self.assertEqual(content_of(files, "catalog.js"), new)
+        self.assertEqual(self.llm.requested.count("catalog.js"), 2)
+        self.assertIn("'maybe'", logs.output[0])
+
+    def test_no_change_in_the_retry_falls_back_to_a_valid_existing_file(self):
+        broken = CATALOG.replace("'product-item'", "'item'") + "\n// more"
+        special = {"catalog.js": [file_answer("catalog.js", broken), no_change("catalog.js")]}
+        before = self.first()
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            files = self.run_turn(TURN_2, special, files=before, feature="F-2")
+        self.assertEqual(content_of(files, "catalog.js"), CATALOG)
+        self.assertIn("rejected version is dropped", logs.output[0])
+        self.assertIn('data-testid="product-item"', logs.output[0])
+
+    def test_no_change_in_the_retry_fails_if_the_existing_file_is_not_enough(self):
+        before = self.first()  # index.html has no navigation yet, which F-2 requires
+        snapshot = copy.deepcopy(before)
+        broken = INDEX_2.replace(' data-testid="category-filter"', "")
+        special = {"index.html": [file_answer("index.html", broken), no_change("index.html")]}
+        error = self.fails("index.html: output was still invalid", TURN_2, special, files=before, feature="F-2")
+        self.assertEqual(error.failed_path, "index.html")
+        self.assertEqual(self.llm.requested, ["index.html", "index.html"])
+        self.assertEqual(before, snapshot)
 
     def test_known_unconfirmed_finding_costs_no_retry_in_every_turn(self):
         before = [dict(f, content=f["content"] + "\ndocument.getElementById('maybe');") if f["path"] == "catalog.js" else f
@@ -419,6 +461,121 @@ class TestInvalidFeatureInput(CatalogBase):
     def test_new_parameters_are_keyword_only(self):
         with self.assertRaises(TypeError):
             DeveloperAgent(FileLLM(TURN_2)).run(self.requirements, self.architecture, [], "F-1")
+
+
+class TestMissingStyles(CatalogBase):
+    """Elements and states that scripts create, but no stylesheet styles."""
+    SCRIPT = CATALOG + """
+const card = document.createElement('article');
+card.className = 'card';
+card.classList.toggle('chosen', view === 'all');
+document.body.append(card);"""
+    STYLED = CSS_2 + "\n.card { padding: 1rem; }\n.chosen { outline: 2px solid; }"
+
+    def setUp(self):
+        super().setUp()
+        self.requirements["features"] = [{"id": "F-1", "title": "All", "criteria": ["AC-1", "AC-2", "AC-3", "AC-5"]},
+                                         {"id": "F-2", "title": "Polish", "criteria": ["AC-4"]}]
+        self.same = {p: [no_change(p)] for p in ("index.html", "admin.html", "store.js", "catalog.js", "admin.js")}
+        self.before = [dict(f, content=self.SCRIPT) if f["path"] == "catalog.js" else f for f in self.run_turn(
+            TURN_2, files=[], feature="F-1")]  # e.g. a revision added the element; its stylesheet was not asked
+
+    def polish(self, *css, before=None):
+        return self.run_turn([], {**self.same, "style.css": list(css)}, files=before or self.before, feature="F-2")
+
+    def test_offered_although_no_other_file_changed(self):
+        with self.assertNoLogs("agents.file_generation", "WARNING"):
+            files = self.polish(file_answer("style.css", self.STYLED))
+        self.assertEqual(content_of(files, "style.css"), self.STYLED)
+        self.assertEqual(self.llm.requested.count("style.css"), 1)
+        self.assertIn("no stylesheet styles them yet: article.card.", self.prompt("style.css").replace(", .chosen", ""))
+
+    def test_no_change_is_questioned_once_and_then_accepted(self):
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            files = self.polish(no_change("style.css"), no_change("style.css"))
+        self.assertEqual(files, self.before)
+        self.assertEqual(self.llm.requested.count("style.css"), 2)
+        self.assertIn("No stylesheet styles article.card", self.llm.prompts[-1])
+        self.assertIn("existing file kept with 2 unconfirmed finding(s)", logs.output[0])
+
+    def test_questioned_no_change_can_still_add_the_rules(self):
+        with self.assertNoLogs("agents.file_generation", "WARNING"):
+            files = self.polish(no_change("style.css"), file_answer("style.css", self.STYLED))
+        self.assertEqual(content_of(files, "style.css"), self.STYLED)
+
+    def test_gap_of_the_previous_version_is_not_filtered(self):
+        still = file_answer("style.css", CSS_2 + "\n.other { gap: 1px; }")
+        files = self.polish(still, file_answer("style.css", self.STYLED))
+        self.assertEqual(content_of(files, "style.css"), self.STYLED)
+        with self.assertLogs("agents.file_generation", "WARNING"):
+            self.polish(still, still)  # never an error
+        self.assertEqual(self.llm.requested.count("style.css"), 2)
+
+    def test_version_that_loses_styles_is_not_preferred(self):
+        only_new = file_answer("style.css", ":root { --main: #123456; }\n.card { padding: 1rem; }\n.chosen { gap: 1px; }")
+        with self.assertLogs("agents.file_generation", "WARNING"):
+            files = self.polish(no_change("style.css"), only_new)
+        self.assertEqual(files, self.before)
+
+    def test_first_stylesheet_of_an_app_is_checked_too(self):
+        self.requirements.pop("features")
+        contents = [dict(f, content=self.SCRIPT) if f["path"] == "catalog.js" else f for f in TURN_2]
+        self.run_turn(contents[:2] + contents[3:], {"style.css": [file_answer("style.css", CSS_2), file_answer("style.css", self.STYLED)]})
+        self.assertEqual(self.llm.requested.count("style.css"), 2)
+
+    def test_styled_app_costs_no_extra_call(self):
+        before = [dict(f, content=self.STYLED) if f["path"] == "style.css" else f for f in self.before]
+        with self.assertNoLogs("agents.file_generation", "WARNING"):
+            self.assertEqual(self.polish(before=before), before)
+        self.assertNotIn("style.css", self.llm.requested)
+
+    def test_rule_of_another_component_with_the_same_state_is_not_enough(self):
+        script = CATALOG + ("\nconst entry = document.createElement('div');\nentry.className = `entry ${ok ? 'good' : 'bad'}`;"
+                            "\ndocument.body.append(entry);")
+        sheet = CSS_2 + "\n.total.good { color: green; }\n.total.bad { color: red; }"
+        before = [dict(f, content={"catalog.js": script, "style.css": sheet}.get(f["path"], f["content"])) for f in self.before]
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            files = self.polish(no_change("style.css"), no_change("style.css"), before=before)
+        self.assertEqual(files, before)  # still no error and no third call
+        self.assertEqual(self.llm.requested.count("style.css"), 2)
+        self.assertIn("No stylesheet styles div.entry.good.bad", self.llm.prompts[-1])
+        self.assertIn("existing file kept with 1 unconfirmed finding(s)", logs.output[0])
+        fixed = sheet + "\n.entry { padding: 1rem; }"
+        with self.assertNoLogs("agents.file_generation", "WARNING"):
+            files = self.polish(file_answer("style.css", fixed), before=before)
+        self.assertEqual(content_of(files, "style.css"), fixed)
+        self.assertEqual(self.llm.requested.count("style.css"), 1)
+
+    def two_sheets(self, base, extra):
+        """The same app with a second stylesheet on index.html, which is written after style.css."""
+        self.architecture["files"].append({"path": "cards.css", "purpose": "Cards", "depends_on": ["index.html", "style.css"]})
+        link = HEAD + '<link rel="stylesheet" href="cards.css">'
+        return [dict(f, content={"index.html": f["content"].replace(HEAD, link), "style.css": base}.get(f["path"], f["content"]))
+                for f in self.before] + [{"path": "cards.css", "content": extra}]
+
+    def test_rule_in_another_stylesheet_is_enough(self):
+        rules = ".card { padding: 1rem; }\n.chosen { gap: 1px; }"
+        for base, extra in ((CSS_2 + rules, ".x { gap: 1px; }"), (CSS_2, rules)):
+            with self.subTest(extra=extra):
+                before = self.two_sheets(base, extra)
+                self.assertEqual(self.polish(before=before), before)
+                self.assertFalse([p for p in self.llm.requested if p.endswith(".css")])
+                self.architecture["files"].pop()
+
+    def test_only_one_stylesheet_is_asked(self):
+        before = self.two_sheets(CSS_2, ".x { gap: 1px; }")
+        self.same["cards.css"] = [no_change("cards.css")] * 2
+        with self.assertLogs("agents.file_generation", "WARNING"):
+            self.assertEqual(self.polish(before=before), before)
+        self.assertEqual([p for p in self.llm.requested if p.endswith(".css")], ["cards.css", "cards.css"])
+
+    def test_stylesheet_of_another_page_is_not_asked(self):
+        self.architecture["files"].append({"path": "admin.css", "purpose": "Admin", "depends_on": ["admin.html"]})
+        link = HEAD + '<link rel="stylesheet" href="admin.css">'
+        before = [dict(f, content=f["content"].replace(HEAD, link)) if f["path"] == "admin.html" else f for f in self.before] \
+            + [{"path": "admin.css", "content": ".form { gap: 1rem; }"}]
+        self.polish(file_answer("style.css", self.STYLED), before=before)
+        self.assertEqual([p for p in self.llm.requested if p.endswith(".css")], ["style.css"])
 
 
 if __name__ == "__main__":

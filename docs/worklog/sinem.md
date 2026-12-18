@@ -4,6 +4,80 @@ Rol: Developer Agent, başlangıçtaki Revision Agent, ilgili test, entegrasyon 
 Git kimliği: `sinemsrcck` (commit'ler) / `Sinem Sarıçiçek` (PR merge'leri).
 Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından veya yerel oturum kayıtlarından alınmıştır; kaynağı bulunamayan alanlar "?" ile işaretlidir.
 
+## 2026-12-18 – Dinamik CSS kontrolünde seçici eşleşme hatası
+
+- **Sorun:** PR #87 ile eklenen dinamik CSS kontrolü, elemanın class'larından biri CSS'te herhangi bir yerde geçiyorsa elemanı stilli sayıyordu. Son Quizora koşusunda (`582f2217…`) CSS'te yalnızca `.count-item.correct` varken `review-item correct` elemanı stilli kabul edildi ve eksik stil bildirilmedi. Elemanın temel stil almadığı Chromium'da doğrulandı. Bu koşunun durma nedeni CSS değil, F-1'de başarısız kalan bir testti.
+- **Yapılan:**
+  - Bir kural artık yalnızca seçicinin hedeflediği son parçadaki tüm class'lar elemanda varsa geçerli sayılıyor; etiket veya id yazılmışsa o da uymalı.
+  - Descendant, child ve virgülle ayrılmış seçiciler, `:is`, `:where`, `:not`, `:nth-child` ve iç içe `&` kuralları buna göre değerlendiriliyor. Uygulamaya özel class veya kural yok.
+  - Bulgular zorunlu değil, dosya başına en fazla iki LLM çağrısı sınırı korunuyor. İkinci NO CHANGE'de mevcut CSS korunuyor ve warning yazılıyor.
+- **Dosyalar:** `agents/file_generation.py`, `tests/test_file_generation.py`, `tests/test_developer_features.py`
+- **Commit / PR:** d807302 / PR #93 (branch `sinem/css-selector-coverage`)
+- **Test:** (LLM'ler mock; `test_runner.py` gerçek Chromium kullanır)
+  - 3 yeni regresyon testi; eski kodda üçü de başarısız, yeni kodda başarılı. Seçici testi 27 CSS senaryosunu kapsıyor.
+  - 8 kayıtlı projede tek fark, son Quizora'da gerçek bir eksik olan `review-item` elemanının artık yakalanması; denenen feature senaryolarında çağrı ve retry sayısı değişmedi. 18 ek uygulamada hiç aday çıkmadı.
+  - PR #83, #87 ve #89 uyumluluğu: Developer ve Revision için 389 senaryoda eski kodla sonuç, prompt ve log farkı yok.
+  - Bağımsız tam suite (kullanıcı koşusu): 1015 passed, 2 skipped, 0 failed, 14 warnings, 206.31 s.
+  - `git diff --check` temiz.
+- **Risk / not:** Daha doğru eşleşme, başka projelerde yeni gerçek eksikler bulup bir ek CSS retry'ına yol açabilir. Analiz statiktir:
+  - Tek başına `.correct` veya `.hidden` gibi genel bir kural, o class'ı taşıyan elemanı hâlâ stilli saydırır.
+  - Yalnızca `.entry:hover` kuralı olan eleman stilli sayılır (önceki davranış).
+  - Üst elemanın gerçekten eşleştiği bilinemez; `classList` ile eklenen state'ler yalnızca ada göre kontrol edilir.
+- **Limitation (rapor için):** Gerçek LLM doğrulaması henüz yapılmadı; kontrol, modelin eksik kuralları yazacağını garanti etmez.
+
+## 2026-12-18 – Dinamik elemanlar için CSS kapsam denetimi
+
+- **Sorun:** Son Quizora koşusunda (`c7fe8943…`) 20/20 fonksiyonel test geçti, ancak Reviewer JavaScript'in oluşturduğu seçenek, geçmiş ve sonuç inceleme elemanlarının stilsiz olduğunu bildirdi. Global revision limiti dolduğu için proje stopped oldu.
+  - **Kök neden:** Class adları CSS prompt'una ulaşıyordu; context aktarımında kayıp yoktu. Developer, kullanılan ama stili olmayan elemanları hiçbir aşamada denetlemiyordu: modelin NO CHANGE cevabı veya eksik CSS'i uyarısız kabul ediliyordu. HTML ve JS değişmediğinde CSS, eksik olsa bile modele sunulmayabiliyordu.
+  - Ara sürümler ve model cevapları kayıtlı olmadığı için eksikliğin hangi aşamada oluştuğu kesin değil. En olası tetikleyici, modelin listelenen class'lar için kural yazmaması. Denetim boşluğu sahte LLM ile yeniden üretildi.
+- **Yapılan:**
+  - **Genel CSS kapsam denetimi:** JS'in oluşturduğu stilsiz elemanlar ve `classList` ile eklenen, kuralı olmayan state'ler bulunuyor. Uygulamaya özel class veya selector yok. Semantic parçalar, utility class'lar, hook'lar ve etiketiyle yeterli stil alan elemanlar elenmeye çalışılıyor; `button:focus-visible` gibi pseudo-class kuralları temel stil sayılmıyor. `classList.toggle` içindeki karşılaştırma değerleri artık class adı olarak algılanmıyor.
+  - Bulgular zorunlu değil, tek başına hata veya failed/stopped sonucu üretmez. Retry mevcut stilleri silerse, yalnızca stil eksiği olan önceki sürüm tercih edilir.
+  - **NO CHANGE retry:** Aday varken gelen ilk NO CHANGE bir kez sorgulanıyor. İkinci NO CHANGE'de veya kullanılamayan retry cevabında mevcut CSS korunuyor ve warning yazılıyor. Tek retry sınırı ve PR #83 davranışı korunuyor.
+  - **Build plan:** Stilsiz aday varsa CSS, HTML ve JS değişmese de modele sunuluyor. Kapsam tüm CSS dosyalarında aranıyor; aynı sayfanın birden çok CSS'i varsa yalnızca en son yazılana soruluyor.
+  - Mevcut CSS'in feature prompt'unda eksik elemanlar açık talimatla listeleniyor.
+- **Dosyalar:** `agents/file_generation.py`, `agents/build_plan.py`, `agents/developer.py`, `tests/test_file_generation.py`, `tests/test_developer.py`, `tests/test_developer_features.py`, `tests/test_revision.py`
+- **Commit / PR:** 165339c / PR #87 (branch `sinem/dynamic-css-coverage`)
+- **Test:** (LLM'ler mock; `test_runner.py` gerçek Chromium kullanır)
+  - 25 yeni regresyon testi. Yeni davranış olmadan 18 test beklendiği gibi başarısız oldu; diğerleri mevcut doğru davranışı korur.
+  - Tüm test dosyaları (paralel parçalar hâlinde): 995 passed, 2 skipped, 0 failed. Sonrasında yalnızca bulgu metni kısaltıldı; file_generation, Developer, Revision, orchestrator ve integration testleri yeniden çalıştırıldı ve geçti.
+  - Son bağımsız tam suite: 995 passed, 2 skipped, 14 warnings, 0 failed, 198.04 s.
+  - **False positive:** Eski ve yeni kod 7 kayıtlı projede sahte LLM ile karşılaştırıldı. 3 başarılı ve 1 failed projede ek çağrı yok; 3 stopped projede gerçek stil eksikleri bulundu. Ayrıca incelenen 17 uygulamada hiç aday çıkmadı.
+  - `git diff --check` temiz.
+- **Risk / not:**
+  - **Ek çağrı maliyeti:** Dosya başına en fazla iki çağrı sınırı korunuyor. Normalde atlanacak CSS'te aday varsa feature başına en fazla iki ek çağrı olur; model eksikleri bilerek bırakırsa bu her feature'da tekrarlanır.
+  - Revision'ın prompt şablonu, NO CHANGE davranışı ve çağrı sayısı değişmedi. Ortak tarayıcı düzeldiği için context'indeki class listesinden sahte adlar çıktı; kayıtlı projelerden yalnızca son Quizora'da fark görüldü.
+  - Tespit ad tabanlıdır: yardımcı fonksiyonla oluşturulan elemanlar, çalışma anında kurulan class adları ve stilli grubun içindeki stilsiz parçalar kaçabilir. `.nav-btn.active` gibi bir kural `active` state'ini her yerde stilli saydırır. Yalnızca hook olan bir class bazen retry'a yol açabilir.
+  - Revision'ın mevcut CSS kurallarını silmesi hâlâ yakalanmıyor (kapsam dışı).
+- **Limitation (rapor için):** Canlı LLM doğrulaması yapılmadı; denetim eksik stilin sessizce geçmesini önlemeyi amaçlar, modelin kuralları yazacağını garanti etmez.
+
+## 2026-12-18 – Retry'da NO CHANGE kod kaybı (B1) ve has_text uyumlu seçenek metinleri (R1), sayı formatı uyumu (N1)
+
+- **Sorun:**
+  - **B1:** İlk yanıttaki kod kullanılabilir olup yalnızca zorunlu olmayan bir bulgu içerdiğinde model retry'da NO CHANGE derse, yanıt "eski dosya değişmesin" sayılıyor ve geçerli yeni kod kayboluyordu.
+  - **R1:** Prompt'lar, aynı data-testid'yi paylaşan seçeneklerde ID'nin hangi elemana konacağını söylemiyordu. ID metni olmayan input'a ya da önek içeren bir label'a konursa QA'nın `has_text` adımı seçeneği bulamıyordu.
+  - **N1:** PR #79 ile Manager sayıları ekrandaki biçimiyle (80%, 2 of 5) yazıyor; Developer prompt'u ise "yalnızca sayı, etiket veya birim olmadan" istiyordu. QA `80%` beklerken eleman `80` gösterebilirdi. Çelişki PR #79 incelemesinde bulundu; bu yüzden düşen bir test görülmedi.
+- **Yapılan:**
+  - **B1:** Retry'da NO CHANGE gelirse zorunlu bulgusu olmayan ilk sürüm korunuyor. Zorunlu bulgu içeren kod hiçbir zaman kabul edilmiyor: uyarı loglanıyor ve eski dosya kullanılıyor; eski dosya da yeterli değilse mevcut hata yönetimi çalışıyor. Tek retry sınırı değişmedi.
+  - **R1:** HTML ve JS prompt'larına genel kural eklendi: ID, tüm metni tam olarak seçenek metni olan elemana konur (butonun kendisi, label veya label içindeki metin elemanı). Önek, numara ve durum sözcükleri bu elemanın dışında kalır.
+  - Native input, label ve klavye kullanımı korunuyor. Liste satırındaki checkbox gibi kendi seçenek metni olmayan kontrollerde ID input'ta kalıyor.
+  - **N1:** HTML ve JS prompt'ları güncellendi: sayı, kabul kriterinin belirttiği formatta gösterilir; belirtilen yüzde işareti, birim veya oran korunur. Kriterde olmayan ek metin ve neyin sayıldığını anlatan etiketler ("3 correct answers") elemanın dışında kalır. Format belirtilmemişse yalnızca sayı gösterilir.
+  - **B1, PR incelemesi sonrası:** Revision owner incelemesi sonucunda retry prompt'una NO CHANGE açıklaması, gerçek kod davranışıyla uyumlu şekilde eklendi: önceki sürüm korunur, zorunlu bulgusu varsa reddedilir. Açıklama yalnızca NO CHANGE'e izin verilen ve önceki sürümü okunabilen retry'da yer alır. Mevcut warning log yeterli bulundu, değiştirilmedi.
+- **Dosyalar:** `agents/file_generation.py`, `prompts/developer_html.txt`, `prompts/developer_js.txt`, `tests/test_developer.py`, `tests/test_developer_features.py`, `tests/test_file_generation.py`, `tests/test_revision.py`, `tests/test_runner.py`
+- **Commit / PR:** 8ec9673 / PR #83 (branch `sinem/retry-no-change-and-option-text`); retry prompt açıklaması henüz commit edilmedi
+- **Test:** (LLM'ler mock; `test_runner.py` gerçek Chromium kullanır)
+  - Toplam 15 yeni regresyon testi (B1/R1: 14, N1: 1). B1/R1 testlerinden sekizinin eski kodda başarısız olduğu doğrulandı.
+  - B1/R1 hedefli testler: 361 passed, 2 skipped.
+  - N1: 1 yeni regresyon testi (`test_number_format_follows_the_criterion`); prompt değişikliğinden önce başarısız olduğu doğrulandı. N1 sonrası hedefli testler: 187 passed.
+  - Tam suite (N1 öncesi): 957 passed, 2 skipped, 14 warnings, 342.82 s; başarısız test yok. Uyarılar mevcut Matplotlib/Pyparsing deprecation uyarıları.
+  - Entegrasyon sonrası tam suite (`origin/main` c00d9e4 çakışmasız merge edildikten sonra): 962 passed, 2 skipped, 14 warnings, 256.53 s; başarısız test yok. N1 de bu koşuyla tam suite kapsamında doğrulandı.
+    Bu sonuç son retry prompt değişikliğinden önceye ait; değişiklikten sonra tam suite çalıştırılmadı.
+  - Retry prompt açıklaması: beş mevcut test genişletildi, yeni test eklenmedi (toplam 15 olarak kaldı). Genişletilen testlerin üçü eski kaynak kodda beklendiği gibi başarısız oldu.
+  - Son hedefli testler: file_generation 47, Revision 42, Developer 91; toplam 180 passed, 0 failed.
+  - `git diff --check` temiz.
+- **Risk / not:** `agents/file_generation.py` ortak modül olduğu için B1 düzeltmesi Revision Agent'ı da etkiler: retry'da NO CHANGE gelirse kullanılabilir düzeltme artık korunur, test ID'si kaybolan düzeltme ise kabul edilmez ve eski dosya kalır. `agents/revision.py` değişmedi; bu iki durum için Revision testi eklendi. Korunan sürüm, loglanan zorunlu olmayan bulguları içerebilir. PR #79 (Manager) bu entegrasyona henüz dahil değil; 962 passed sonucu onu kapsamıyor.
+- **Limitation (rapor için):** Canlı LLM çağrısı yapılmadı; R1'in gerçek LLM davranışına etkisi ve N1'deki sayı formatı uyumu canlı koşuda henüz doğrulanmadı. Statik kontroller davranışsal garanti vermez. Canlı doğrulama ve ortak main testi bekleniyor.
+
 ## 2026-12-18 – Feature'lar arası veri koruma ve kullanıcı verisi izolasyonu
 
 - **Sorun:** Son Quizora koşusu üzerine yapılan denetimde Developer tarafında üç genel eksik bulundu. Koşudaki seçenek değişikliğinin kaynağı Developer değil: Manager'ın aktardığı sabit veriler son kodda korunmuş, aktarılmayanları model yazmış.
@@ -15,7 +89,7 @@ Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından v
   - Kesilen yanıtın tekrar talimatına sabit verinin tüm öğe ve değerleriyle, aynı sırada korunması eklendi.
   - JS prompt'una çok kullanıcılı uygulamalar için genel izolasyon kuralı eklendi: kullanıcıya ait kayıtlar ve yarım kalan işlemler o kullanıcıya bağlı; giriş, çıkış ve kullanıcı değişiminde geçici state ve ekrandaki kişisel veri temizlenir, kalıcı kayıtlar silinmez. Ortak veriler ve tek kullanıcılı uygulamalar kapsam dışı.
 - **Dosyalar:** `agents/developer.py`, `agents/file_generation.py`, `prompts/developer_js.txt`, `tests/test_developer.py`, `tests/test_developer_features.py`, `tests/test_file_generation.py`
-- **Commit / PR:** henüz commit edilmedi / PR yok (branch `sinem/data-preservation-and-user-isolation`)
+- **Commit / PR:** 7c1e56f / PR #77
 - **Test:** (mock LLM)
   - `test_developer.py`, `test_developer_features.py`, `test_file_generation.py`: 115 passed. `test_developer_revision_flow.py` ve `TestDeveloperIntegration`: 15 passed. `test_revision.py`: 40 passed. `git diff --check` temiz.
   - 3 yeni test, 1 genişletilmiş test. Kaynak değişikliği geçici olarak geri alınınca yeni kuralları denetleyen 3 test failed. Gizlenen kriterlerin kendi feature'ında değişmeden geldiğini doğrulayan test mevcut doğru davranışı korur, değişiklik olmadan da geçer.
