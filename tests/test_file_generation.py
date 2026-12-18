@@ -116,6 +116,8 @@ class TestGenerateFile(unittest.TestCase):
         self.run_with(self.GOOD[:-5], self.GOOD)
         self.assertIn("cut off", self.prompt(1))
         self.assertIn("clearly shorter", self.prompt(1))
+        self.assertIn("Keep every feature, data-testid and safety rule, and keep fixed data complete: "
+                      "every item and value, in the same order.", self.prompt(1))
 
     def test_token_limit_uses_the_same_single_retry(self):
         cut = LLMTruncatedResponseError("LLM output was cut off at the token limit.")

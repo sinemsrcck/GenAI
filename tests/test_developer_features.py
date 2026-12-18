@@ -200,6 +200,41 @@ class TestFeatures(CatalogBase):
                          "Apply every validation and business rule in REQUIREMENTS"):
                 self.assertIn(text, prompt)
 
+    def test_existing_data_is_kept_unless_requirements_say_otherwise(self):
+        rule = ("Also keep the content of existing data: its records, texts, values and their order.",
+                "If it contradicts data that REQUIREMENTS state explicitly, REQUIREMENTS win.",
+                "Still add, change or remove data where REQUIREMENTS ask for it.")
+        before = self.first()
+        for prompt in self.llm.prompts:  # nothing exists yet
+            self.assertNotIn(rule[0], prompt)
+        self.run_turn(TURN_2, {"store.js": [no_change("store.js")], "catalog.js": [no_change("catalog.js")]},
+                      files=before, feature="F-2")
+        for path in ("index.html", "store.js", "catalog.js", "style.css"):
+            for text in rule:
+                self.assertIn(text, self.prompt(path))
+        self.assertNotIn(rule[0], self.prompt("admin.html"))  # a new file
+        for path in ("store.js", "catalog.js", "admin.js"):
+            self.assertIn("If the app has several users or accounts", self.prompt(path))
+
+    def test_criteria_hidden_from_an_earlier_feature_arrive_unchanged_in_their_own(self):
+        fixed = ('The form offers exactly these sizes, in this order: "Größe S", "M (½)", \'L\', 10.50, {{FILE_PATH}}; '
+                 "total = net * 1.18 \\ rounded to 2 digits.\nDefault: M (½).")
+        self.requirements["acceptance_criteria"][2]["text"] = fixed  # AC-3, part of F-2
+
+        def sent(prompt):
+            return json.JSONDecoder().raw_decode(prompt.split("REQUIREMENTS:\n", 1)[1])[0]
+
+        before = self.first()
+        for prompt in self.llm.prompts:
+            self.assertEqual([c["id"] for c in sent(prompt)["acceptance_criteria"]], ["AC-1", "AC-2"])
+            self.assertNotIn("Größe S", prompt)
+        self.run_turn(TURN_2, {"store.js": [no_change("store.js")], "catalog.js": [no_change("catalog.js")]},
+                      files=before, feature="F-2")
+        self.assertEqual(len(self.llm.prompts), 6)
+        for prompt in self.llm.prompts:
+            self.assertEqual(sent(prompt)["acceptance_criteria"], self.requirements["acceptance_criteria"])
+            self.assertEqual(sent(prompt)["description"], self.requirements["description"])
+
     def test_files_outside_the_feature_stay_identical(self):
         self.architecture["files"].append({"path": "about.html", "purpose": "About page", "depends_on": []})
         self.architecture["test_ids"]["about_text"] = "about-text"

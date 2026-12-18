@@ -244,6 +244,18 @@ class TestPrompt(DeveloperAgentTestBase):
                      "one bad record break the page", "use the planned storage key once as a constant"):
             self.assertIn(text, self.js)
 
+    def test_user_isolation_rule_only_in_the_script_prompt(self):
+        for text in ("If the app has several users or accounts",
+                     "records, history, statistics and unfinished actions to that user",
+                     "show only those of the current user unless REQUIREMENTS say otherwise",
+                     "On login, logout and user switch, clear the previous user's temporary state",
+                     "never delete saved user records",
+                     "Data that is meant to be shared stays shared",
+                     "Apps without separate users need none of this"):
+            self.assertIn(text, self.js)
+            for prompt in (self.html, self.css):
+                self.assertNotIn(text, prompt)
+
     def test_design_rules_kept(self):
         for text in (":focus-visible", "prefers-reduced-motion", "4.5:1", "at least 3:1", "Never show a state by color alone",
                      "320px", "No horizontal scrolling", "custom properties in :root", "Load no external resource"):

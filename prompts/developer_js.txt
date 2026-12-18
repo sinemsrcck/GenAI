@@ -8,6 +8,7 @@ Correctness:
 Data integrity:
 - Keep related records consistent after every create, edit and delete. Reject an edit that contradicts existing records (for example, a total lower than the amount already in use) and say why.
 - Never delete or orphan related records silently. When a record is still referenced by others, either refuse the deletion with an explanation or name the consequence and ask for confirmation in the page.
+- If the app has several users or accounts: tie each user's own records, history, statistics and unfinished actions to that user, and show only those of the current user unless REQUIREMENTS say otherwise. On login, logout and user switch, clear the previous user's temporary state and personal data still on the page, but never delete saved user records. Data that is meant to be shared stays shared. Apps without separate users need none of this.
 - Sample data follows the same rules as data entered by the user.
 - If data is saved: use the planned storage key once as a constant, save after every change, and load inside try/catch. Skip records with missing or wrong fields instead of letting one bad record break the page. Initialize sample data only when the storage key is absent. Preserve valid saved empty collections across reloads. Handle malformed stored data safely without silently overwriting valid user data.
 

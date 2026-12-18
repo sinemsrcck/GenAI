@@ -4,6 +4,26 @@ Rol: Developer Agent, başlangıçtaki Revision Agent, ilgili test, entegrasyon 
 Git kimliği: `sinemsrcck` (commit'ler) / `Sinem Sarıçiçek` (PR merge'leri).
 Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından veya yerel oturum kayıtlarından alınmıştır; kaynağı bulunamayan alanlar "?" ile işaretlidir.
 
+## 2026-12-18 – Feature'lar arası veri koruma ve kullanıcı verisi izolasyonu
+
+- **Sorun:** Son Quizora koşusu üzerine yapılan denetimde Developer tarafında üç genel eksik bulundu. Koşudaki seçenek değişikliğinin kaynağı Developer değil: Manager'ın aktardığı sabit veriler son kodda korunmuş, aktarılmayanları model yazmış.
+  - Sonraki feature'da korunacaklar listesi mevcut verinin içeriğini saymıyordu; mevcut içerik REQUIREMENTS ile çelişirse hangisinin geçerli olduğu yazmıyordu. Statik kontrol de denenen altı veri bozulmasının hiçbirini yakalamadı.
+  - Kesilen yanıtın tekrar talimatı "daha kısa yaz" derken sabit veriyi korunacaklar arasında saymıyordu.
+  - Kullanıcı verisi izolasyonu için kural yoktu. Önceki bir koşunun kodunda (`52c3d137…`) yarım kalan quiz tüm kullanıcılar için ortaktı ve çıkışta sıfırlanmıyordu.
+- **Yapılan:**
+  - Feature talimatına mevcut verinin kayıtlarını, metinlerini, değerlerini ve sırasını koruma maddesi eklendi. Çelişkide REQUIREMENTS geçerli; istenen ekleme, değiştirme ve silme serbest. Feature filtreleme mekanizması değişmedi.
+  - Kesilen yanıtın tekrar talimatına sabit verinin tüm öğe ve değerleriyle, aynı sırada korunması eklendi.
+  - JS prompt'una çok kullanıcılı uygulamalar için genel izolasyon kuralı eklendi: kullanıcıya ait kayıtlar ve yarım kalan işlemler o kullanıcıya bağlı; giriş, çıkış ve kullanıcı değişiminde geçici state ve ekrandaki kişisel veri temizlenir, kalıcı kayıtlar silinmez. Ortak veriler ve tek kullanıcılı uygulamalar kapsam dışı.
+- **Dosyalar:** `agents/developer.py`, `agents/file_generation.py`, `prompts/developer_js.txt`, `tests/test_developer.py`, `tests/test_developer_features.py`, `tests/test_file_generation.py`
+- **Commit / PR:** henüz commit edilmedi / PR yok (branch `sinem/data-preservation-and-user-isolation`)
+- **Test:** (mock LLM)
+  - `test_developer.py`, `test_developer_features.py`, `test_file_generation.py`: 115 passed. `test_developer_revision_flow.py` ve `TestDeveloperIntegration`: 15 passed. `test_revision.py`: 40 passed. `git diff --check` temiz.
+  - 3 yeni test, 1 genişletilmiş test. Kaynak değişikliği geçici olarak geri alınınca yeni kuralları denetleyen 3 test failed. Gizlenen kriterlerin kendi feature'ında değişmeden geldiğini doğrulayan test mevcut doğru davranışı korur, değişiklik olmadan da geçer.
+  - PR #71 kurallarının testleri değişmeden geçti.
+  - Tam suite (Sinem'in terminalinde, bu branch'te): 943 passed, 2 skipped, 14 warnings, 339.09 s; başarısız test yok. Uyarılar mevcut Matplotlib/Pyparsing deprecation uyarıları.
+- **Risk / not:** `agents/file_generation.py` ortak modül olduğu için yeni tekrar talimatı Revision Agent'ın kesilen yanıt tekrarına da gider; `agents/revision.py` değişmedi, Revision testleri geçti. Çok büyük veri listelerinde "kısalt" ile "veriyi eksiksiz koru" birlikte sağlanamazsa dosya üretimi hata verebilir. Prompt'lar biraz uzadı.
+- **Limitation (rapor için):** Prompt testleri gerçek LLM davranışını garanti etmez; canlı koşu yapılmadı ve izolasyon tarayıcıda test edilmedi. Veri bozulmasını yakalayacak statik kontrol ertelendi. Manager'ın aktarmadığı veri Developer'a ulaşmaz.
+
 ## 2026-12-18 – QA adımlarında has_text desteği
 
 - **Sorun:** Aynı data-testid'yi paylaşan elemanlardan biri kendi görünen metniyle seçilemiyordu. Kök neden genel: `within` yalnızca farklı test ID'li bir çevreleyen kapsayıcıyı metinle seçebiliyor (QA, aynı ID'yle kapsamayı reddediyor), `within` olmayan tek elemanlık adımlar da her zaman ilk eşleşmeyi kullanıyordu. Bu yüzden seçenek, seçim butonu veya sekme gibi metni kendisi taşıyan tekrarlanan elemanlarda testler hep ilk elemana gidiyordu. Görev İrem'in onayıyla tarafımdan üstlenildi; JS console error kontrolünü Seray (Zeynep Seray Uğur) üstlendi.
