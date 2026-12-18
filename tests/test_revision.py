@@ -18,6 +18,7 @@ from agents.revision import (
     load_prompt_template,
     revision_order,
     revision_targets,
+    setup_gap_hint,
 )
 from tests.file_llm import file_answer, requested_path
 
@@ -447,3 +448,64 @@ class TestHelpers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSetupGapHint(unittest.TestCase):
+    """A failure from missing test setup (no login before a hidden screen) is told apart
+    from an app bug in the prompt, without touching the code."""
+
+    FILES = [
+        {"path": "index.html", "content": '<section id="auth"><button data-testid="login-btn">Log in</button></section>'
+                                          '<section id="dash" hidden><button data-testid="start-quiz">Start</button>'
+                                          '</section><script src="app.js"></script>'},
+        {"path": "app.js", "content": "document.getElementById('dash');"},
+    ]
+
+    def error(self, steps, failed=0, message=None):
+        if message is None:
+            message = f"step[{failed}] ({steps[failed]['op']}) timed out: Timeout 5000ms exceeded."
+        return {"case_id": "F-2:TC-1", "criterion_id": "AC-4", "message": message,
+                "paths": ["index.html"], "steps": steps, "failed_step": failed}
+
+    def test_first_step_timeout_on_existing_element_gets_the_note(self):
+        error = self.error([{"op": "click", "test_id": "start-quiz"}])
+        hint = setup_gap_hint(error, self.FILES)
+        self.assertIn('data-testid="start-quiz" exists in the app', hint)
+        text = failed_steps_text({"errors": [error]}, self.FILES)
+        self.assertTrue(text.endswith(hint))
+        self.assertIn(">> FAILED\n  note: possible missing test setup", text)
+
+    def test_only_goto_and_assertions_before_still_count_as_no_setup(self):
+        steps = [{"op": "goto", "path": "index.html"}, {"op": "assert_visible", "test_id": "login-btn"},
+                 {"op": "click", "test_id": "start-quiz"}]
+        self.assertIsNotNone(setup_gap_hint(self.error(steps, failed=2), self.FILES))
+
+    def test_no_note_when_an_earlier_step_acted(self):
+        steps = [{"op": "click", "test_id": "login-btn"}, {"op": "click", "test_id": "start-quiz"}]
+        self.assertIsNone(setup_gap_hint(self.error(steps, failed=1), self.FILES))
+
+    def test_no_note_when_the_element_is_missing_from_the_app(self):
+        self.assertIsNone(setup_gap_hint(self.error([{"op": "click", "test_id": "no-such-id"}]), self.FILES))
+
+    def test_no_note_for_failed_assertions_or_assert_hidden(self):
+        wrong_text = self.error([{"op": "assert_text", "test_id": "start-quiz", "equals": "Go"}],
+                                message="step[0] (assert_text): expected 'Go', got 'Start'")
+        self.assertIsNone(setup_gap_hint(wrong_text, self.FILES))
+        self.assertIsNone(setup_gap_hint(self.error([{"op": "assert_hidden", "test_id": "start-quiz"}]), self.FILES))
+
+    def test_no_note_without_files_or_step_index(self):
+        error = self.error([{"op": "click", "test_id": "start-quiz"}])
+        self.assertIsNone(setup_gap_hint(error, None))
+        self.assertIsNone(setup_gap_hint(dict(error, failed_step=None), self.FILES))
+        self.assertIsNone(setup_gap_hint(dict(error, failed_step=5), self.FILES))
+        self.assertNotIn("note:", failed_steps_text({"errors": [error]}))
+
+    def test_prompt_has_the_fresh_start_rule_and_the_note(self):
+        requirements = {"id": "REQ-1", "acceptance_criteria": []}
+        architecture = {"files": [{"path": "index.html"}, {"path": "app.js"}],
+                        "test_ids": {"start": "start-quiz", "login": "login-btn"}}
+        report = {"passed": False, "cases": [], "errors": [self.error([{"op": "click", "test_id": "start-quiz"}])]}
+        prompt = build_prompt(requirements, architecture, self.FILES, report,
+                              {"approved": True, "issues": []}, path="app.js")
+        self.assertIn("Every test case starts in a fresh browser with empty storage", prompt)
+        self.assertIn("note: possible missing test setup", prompt)

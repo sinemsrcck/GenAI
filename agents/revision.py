@@ -198,10 +198,50 @@ def _step_text(step) -> str:
     return text if len(text) <= _MAX_STEP_CHARS else text[:_MAX_STEP_CHARS] + "..."
 
 
-def failed_steps_text(test_report: dict) -> str:
+# Steps that change the page's state. Assertions, goto and reload only look or load.
+_STATE_CHANGING_OPS = {"click", "fill", "select", "check", "uncheck", "press", "hover"}
+
+
+def setup_gap_hint(error: dict, files: Optional[list]) -> Optional[str]:
+    """A note for a failure that looks like a missing test precondition, not an app bug, or None.
+
+    It fits when the failing step timed out waiting for an element that the app does have
+    (its data-testid is in the current files) and no earlier step of the case changed the
+    page's state. Each case starts in a fresh browser on the entry page, so such an element
+    is most likely hidden or not created yet until a step the test left out (for example
+    register or log in, or adding data). Only a hint for the model; the code is not touched.
+    """
+    if not files or not isinstance(error, dict):
+        return None
+    steps, failed = error.get("steps"), error.get("failed_step")
+    message = error.get("message")
+    if not isinstance(steps, list) or not isinstance(failed, int) or isinstance(failed, bool):
+        return None
+    if not 0 <= failed < len(steps) or not isinstance(message, str) or "timed out" not in message:
+        return None
+    step = steps[failed]
+    if not isinstance(step, dict) or step.get("op") == "assert_hidden":
+        return None
+    test_id = step.get("test_id")
+    if not isinstance(test_id, str) or not test_id:
+        return None
+    if any(isinstance(s, dict) and s.get("op") in _STATE_CHANGING_OPS for s in steps[:failed]):
+        return None
+    if test_id_status(files, [test_id])[test_id] != "present":
+        return None
+    return (f'  note: possible missing test setup. data-testid="{test_id}" exists in the app, but no step '
+            "before the failed one changes the page (each case starts in a fresh browser with empty "
+            "storage), so the element may be hidden until a step the test does not do, such as "
+            "registering, logging in or adding data. If REQUIREMENTS do not say this element is "
+            "usable as soon as the page opens, this is a test problem: do not change the app for it.")
+
+
+def failed_steps_text(test_report: dict, files: Optional[list] = None) -> str:
     """Each failing case's steps, one per line, with the failing step marked. The same data is
     in TEST REPORT, but as an index into a JSON list; spelled out, the model sees what ran
-    before the failure and which element and expectation the failing step used."""
+    before the failure and which element and expectation the failing step used. With the
+    current ``files``, a failure that looks like missing test setup gets a note
+    (setup_gap_hint)."""
     blocks = []
     for error in test_report.get("errors", []):
         if not isinstance(error, dict):
@@ -215,6 +255,9 @@ def failed_steps_text(test_report: dict) -> str:
             lines.append(f"  step[{i}] {_step_text(step)}{mark}")
         if not steps:
             lines.append("  (steps not reported)")
+        hint = setup_gap_hint(error, files)
+        if hint:
+            lines.append(hint)
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks) or "(no failing test steps reported)"
 
@@ -256,7 +299,7 @@ def build_prompt(
         "FILE": f"=== {path} ===\n{target['content']}\n=== end of {path} ===",
         "CONTEXT": build_context(path, files, depends_on),
         "TEST_REPORT": _json(test_report, "test_report"),
-        "FAILED_STEPS": failed_steps_text(test_report),
+        "FAILED_STEPS": failed_steps_text(test_report, files),
         "PASSING_TESTS": passing_tests_text(test_report),
         "REVIEW_ISSUES": _json(issues, "review issues") if issues else "(no review issues for this file)",
         "OUTPUT_FORMAT": output_instructions(path, allow_no_change=True),
