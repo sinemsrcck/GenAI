@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
+from agents.build_plan import lost_name_findings
 from agents.file_generation import (
     FileGenerationError,
     Finding,
@@ -313,7 +314,9 @@ def check_revision(architecture: dict, path: str, content: str, files: list) -> 
 
     Required: a data-testid that the app had before this change and no longer has.
     Likely problems: an HTML page loading a file that does not exist, ids that the
-    JavaScript looks up but no file defines.
+    JavaScript looks up but no file defines, and, as for the Developer's changes to an existing
+    file, names the file had and lost while other files still use them (CSS rules of used
+    classes, custom properties, element ids, functions) or a much shorter file.
     """
     test_ids = [v for v in architecture.get("test_ids", {}).values() if isinstance(v, str)]
     current = [f for f in files if f["path"] != path] + [{"path": path, "content": content}]
@@ -326,6 +329,9 @@ def check_revision(architecture: dict, path: str, content: str, files: list) -> 
         findings += link_findings(path, content, [f["path"] for f in files])
     if kind == "js":
         findings += id_lookup_findings(path, content, current)
+    old = next((f["content"] for f in files if f["path"] == path), None)
+    if old is not None:
+        findings += lost_name_findings(path, old, content, {f["path"]: f["content"] for f in current})
     return findings
 
 
