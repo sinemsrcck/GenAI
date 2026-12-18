@@ -4,6 +4,31 @@ Rol: Developer Agent, başlangıçtaki Revision Agent, ilgili test, entegrasyon 
 Git kimliği: `sinemsrcck` (commit'ler) / `Sinem Sarıçiçek` (PR merge'leri).
 Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından veya yerel oturum kayıtlarından alınmıştır; kaynağı bulunamayan alanlar "?" ile işaretlidir.
 
+## 2026-12-18 – Dinamik elemanlar için CSS kapsam denetimi
+
+- **Sorun:** Son Quizora koşusunda (`c7fe8943…`) 20/20 fonksiyonel test geçti, ancak Reviewer JavaScript'in oluşturduğu seçenek, geçmiş ve sonuç inceleme elemanlarının stilsiz olduğunu bildirdi. Global revision limiti dolduğu için proje stopped oldu.
+  - **Kök neden:** Class adları CSS prompt'una ulaşıyordu; context aktarımında kayıp yoktu. Developer, kullanılan ama stili olmayan elemanları hiçbir aşamada denetlemiyordu: modelin NO CHANGE cevabı veya eksik CSS'i uyarısız kabul ediliyordu. HTML ve JS değişmediğinde CSS, eksik olsa bile modele sunulmayabiliyordu.
+  - Ara sürümler ve model cevapları kayıtlı olmadığı için eksikliğin hangi aşamada oluştuğu kesin değil. En olası tetikleyici, modelin listelenen class'lar için kural yazmaması. Denetim boşluğu sahte LLM ile yeniden üretildi.
+- **Yapılan:**
+  - **Genel CSS kapsam denetimi:** JS'in oluşturduğu stilsiz elemanlar ve `classList` ile eklenen, kuralı olmayan state'ler bulunuyor. Uygulamaya özel class veya selector yok. Semantic parçalar, utility class'lar, hook'lar ve etiketiyle yeterli stil alan elemanlar elenmeye çalışılıyor; `button:focus-visible` gibi pseudo-class kuralları temel stil sayılmıyor. `classList.toggle` içindeki karşılaştırma değerleri artık class adı olarak algılanmıyor.
+  - Bulgular zorunlu değil, tek başına hata veya failed/stopped sonucu üretmez. Retry mevcut stilleri silerse, yalnızca stil eksiği olan önceki sürüm tercih edilir.
+  - **NO CHANGE retry:** Aday varken gelen ilk NO CHANGE bir kez sorgulanıyor. İkinci NO CHANGE'de veya kullanılamayan retry cevabında mevcut CSS korunuyor ve warning yazılıyor. Tek retry sınırı ve PR #83 davranışı korunuyor.
+  - **Build plan:** Stilsiz aday varsa CSS, HTML ve JS değişmese de modele sunuluyor. Kapsam tüm CSS dosyalarında aranıyor; aynı sayfanın birden çok CSS'i varsa yalnızca en son yazılana soruluyor.
+  - Mevcut CSS'in feature prompt'unda eksik elemanlar açık talimatla listeleniyor.
+- **Dosyalar:** `agents/file_generation.py`, `agents/build_plan.py`, `agents/developer.py`, `tests/test_file_generation.py`, `tests/test_developer.py`, `tests/test_developer_features.py`, `tests/test_revision.py`
+- **Commit / PR:** henüz commit edilmedi, PR açılmadı (branch `sinem/dynamic-css-coverage`)
+- **Test:** (LLM'ler mock; `test_runner.py` gerçek Chromium kullanır)
+  - 25 yeni regresyon testi. Yeni davranış olmadan 18 test beklendiği gibi başarısız oldu; diğerleri mevcut doğru davranışı korur.
+  - Tüm test dosyaları (paralel parçalar hâlinde): 995 passed, 2 skipped, 0 failed. Sonrasında yalnızca bulgu metni kısaltıldı; file_generation, Developer, Revision, orchestrator ve integration testleri yeniden çalıştırıldı ve geçti, tam suite tekrarlanmadı.
+  - **False positive:** Eski ve yeni kod 7 kayıtlı projede sahte LLM ile karşılaştırıldı. 3 başarılı ve 1 failed projede ek çağrı yok; 3 stopped projede gerçek stil eksikleri bulundu. Ayrıca incelenen 17 uygulamada hiç aday çıkmadı.
+  - `git diff --check` temiz.
+- **Risk / not:**
+  - **Ek çağrı maliyeti:** Dosya başına en fazla iki çağrı sınırı korunuyor. Normalde atlanacak CSS'te aday varsa feature başına en fazla iki ek çağrı olur; model eksikleri bilerek bırakırsa bu her feature'da tekrarlanır.
+  - Revision'ın prompt şablonu, NO CHANGE davranışı ve çağrı sayısı değişmedi. Ortak tarayıcı düzeldiği için context'indeki class listesinden sahte adlar çıktı; kayıtlı projelerden yalnızca son Quizora'da fark görüldü.
+  - Tespit ad tabanlıdır: yardımcı fonksiyonla oluşturulan elemanlar, çalışma anında kurulan class adları ve stilli grubun içindeki stilsiz parçalar kaçabilir. `.nav-btn.active` gibi bir kural `active` state'ini her yerde stilli saydırır. Yalnızca hook olan bir class bazen retry'a yol açabilir.
+  - Revision'ın mevcut CSS kurallarını silmesi hâlâ yakalanmıyor (kapsam dışı).
+- **Limitation (rapor için):** Canlı LLM doğrulaması yapılmadı; denetim eksik stilin sessizce geçmesini önlemeyi amaçlar, modelin kuralları yazacağını garanti etmez.
+
 ## 2026-12-18 – Retry'da NO CHANGE kod kaybı (B1) ve has_text uyumlu seçenek metinleri (R1), sayı formatı uyumu (N1)
 
 - **Sorun:**

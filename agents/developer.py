@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 from typing import Optional
 
-from agents.build_plan import BuildPlan, BuildPlanError, check_file, make_plan
+from agents.build_plan import BuildPlan, BuildPlanError, check_file, make_plan, style_findings
 from agents.file_generation import (
     FileGenerationError,
     LLMCallable,
@@ -175,6 +175,11 @@ def _feature_task(plan: BuildPlan, path: str, current: dict) -> str:
         lines.append("- Keep the existing design: palette, custom properties, fonts and shapes. Style what is new, and "
                      "adapt existing components where the criteria of this feature change their appearance or states. "
                      f"Used classes without a rule so far: {', '.join(sorted(used - styled)) or 'none'}.")
+        unstyled = plan.unstyled(path, current)
+        if unstyled:
+            lines.append(f"- Scripts create or switch these elements and states, but no stylesheet styles them yet: "
+                         f"{', '.join(unstyled)}. Write rules for those that are visible, even if nothing else changes "
+                         "here. Skip only those that are mere JavaScript hooks or need no style of their own.")
     return "\n".join(lines) + f"\n\nCURRENT VERSION OF {path}:\n{current[path]}\n\n"
 
 
@@ -265,7 +270,8 @@ class DeveloperAgent:
             allow_no_change = exists and not plan.must_change(path, current)
             prompt = _build_prompt(plan, path, current, self.prompt_template, allow_no_change)
             try:
-                content = generate_file(self.llm, prompt, path, check=check, allow_no_change=allow_no_change)
+                content = generate_file(self.llm, prompt, path, check=check, allow_no_change=allow_no_change,
+                                        check_no_change=lambda path=path: style_findings(plan, path, current))
             except FileGenerationError as exc:
                 cause = exc.__cause__ if exc.__cause__ is not None else exc
                 raise DeveloperAgentError(str(exc), failed_path=path, completed_files=completed) from cause
