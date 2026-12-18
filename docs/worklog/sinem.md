@@ -4,6 +4,27 @@ Rol: Developer Agent, başlangıçtaki Revision Agent, ilgili test, entegrasyon 
 Git kimliği: `sinemsrcck` (commit'ler) / `Sinem Sarıçiçek` (PR merge'leri).
 Kayıtlar yeniden eskiye sıralıdır. Test sonuçları PR açıklamalarından veya yerel oturum kayıtlarından alınmıştır; kaynağı bulunamayan alanlar "?" ile işaretlidir.
 
+## 2026-12-18 – Dinamik CSS kontrolünde seçici eşleşme hatası
+
+- **Sorun:** PR #87 ile eklenen dinamik CSS kontrolü, elemanın class'larından biri CSS'te herhangi bir yerde geçiyorsa elemanı stilli sayıyordu. Son Quizora koşusunda (`582f2217…`) CSS'te yalnızca `.count-item.correct` varken `review-item correct` elemanı stilli kabul edildi ve eksik stil bildirilmedi. Elemanın temel stil almadığı Chromium'da doğrulandı. Bu koşunun durma nedeni CSS değil, F-1'de başarısız kalan bir testti.
+- **Yapılan:**
+  - Bir kural artık yalnızca seçicinin hedeflediği son parçadaki tüm class'lar elemanda varsa geçerli sayılıyor; etiket veya id yazılmışsa o da uymalı.
+  - Descendant, child ve virgülle ayrılmış seçiciler, `:is`, `:where`, `:not`, `:nth-child` ve iç içe `&` kuralları buna göre değerlendiriliyor. Uygulamaya özel class veya kural yok.
+  - Bulgular zorunlu değil, dosya başına en fazla iki LLM çağrısı sınırı korunuyor. İkinci NO CHANGE'de mevcut CSS korunuyor ve warning yazılıyor.
+- **Dosyalar:** `agents/file_generation.py`, `tests/test_file_generation.py`, `tests/test_developer_features.py`
+- **Commit / PR:** d807302 / PR numarası henüz yok (branch `sinem/css-selector-coverage`)
+- **Test:** (LLM'ler mock; `test_runner.py` gerçek Chromium kullanır)
+  - 3 yeni regresyon testi; eski kodda üçü de başarısız, yeni kodda başarılı. Seçici testi 27 CSS senaryosunu kapsıyor.
+  - 8 kayıtlı projede tek fark, son Quizora'da gerçek bir eksik olan `review-item` elemanının artık yakalanması; denenen feature senaryolarında çağrı ve retry sayısı değişmedi. 18 ek uygulamada hiç aday çıkmadı.
+  - PR #83, #87 ve #89 uyumluluğu: Developer ve Revision için 389 senaryoda eski kodla sonuç, prompt ve log farkı yok.
+  - Bağımsız tam suite (kullanıcı koşusu): 1015 passed, 2 skipped, 0 failed, 14 warnings, 206.31 s.
+  - `git diff --check` temiz.
+- **Risk / not:** Daha doğru eşleşme, başka projelerde yeni gerçek eksikler bulup bir ek CSS retry'ına yol açabilir. Analiz statiktir:
+  - Tek başına `.correct` veya `.hidden` gibi genel bir kural, o class'ı taşıyan elemanı hâlâ stilli saydırır.
+  - Yalnızca `.entry:hover` kuralı olan eleman stilli sayılır (önceki davranış).
+  - Üst elemanın gerçekten eşleştiği bilinemez; `classList` ile eklenen state'ler yalnızca ada göre kontrol edilir.
+- **Limitation (rapor için):** Gerçek LLM doğrulaması henüz yapılmadı; kontrol, modelin eksik kuralları yazacağını garanti etmez.
+
 ## 2026-12-18 – Dinamik elemanlar için CSS kapsam denetimi
 
 - **Sorun:** Son Quizora koşusunda (`c7fe8943…`) 20/20 fonksiyonel test geçti, ancak Reviewer JavaScript'in oluşturduğu seçenek, geçmiş ve sonuç inceleme elemanlarının stilsiz olduğunu bildirdi. Global revision limiti dolduğu için proje stopped oldu.
