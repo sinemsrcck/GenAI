@@ -77,6 +77,14 @@ failures. Browser failures returned as failed cases remain eligible for revision
 indicating its total suite budget was reached stops the project without a revision.
 Case assertions and action timeouts reported by the runner still feed the revision policy.
 
+QA stage failures include a safe category and detail in the execution log
+(`FinalResult.logs`) and the `error` callback. QA validation categories come
+from `qa_error_category()`. A recognized LLM configuration, LLM request, or
+schema error in the exception chain keeps its original category. Unrecognized
+stage errors use the generic message. Raw exceptions, prompts, model responses,
+credentials, and generated test IDs are excluded from these error messages.
+A failed QA stage stops the pipeline before the Runner starts for that feature.
+
 ## Status events for Streamlit
 
 `on_event` is an optional synchronous `Callable[[dict], None]`. Zehra's existing

@@ -3,8 +3,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from core import orchestrator
-from core.schemas import validate_output
+from agents.qa import QAAgentError, qa_error_category
+from core import llm as shared_llm, orchestrator
+from core.schemas import SchemaValidationError, validate_output
 
 REQUEST = "Build a counter."
 REQUIREMENTS = {
@@ -509,6 +510,96 @@ def feature_pipeline(monkeypatch):
 
     calls.TestRunner.side_effect = runner
     return calls, requirements, architecture, details
+
+
+@pytest.mark.parametrize(
+    "message,category",
+    [
+        ("within.test_id must not be the same as", "self_scoped_within"),
+        ("architecture.pages only lists on", "wrong_page"),
+        ("uses an unknown test id", "unknown_test_id"),
+        ("has an unknown criterion_id", "unknown_criterion_id"),
+        ("No test case covers acceptance criteria", "missing_criterion_coverage"),
+        ("is not valid JSON", "invalid_json"),
+        (" step[0] rejected", "invalid_step"),
+        ("cases[0] rejected", "invalid_shape"),
+        ("unrecognized QA validation error", "qa_validation"),
+    ],
+)
+def test_feature_qa_error_reports_safe_category(feature_pipeline, message, category, caplog):
+    calls, _, _, _ = feature_pipeline
+    error = QAAgentError(f"{message}: private-test-id private-key private-prompt private-output")
+    calls.QAAgent.side_effect = error
+    events = []
+
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    assert result["status"] == "failed"
+    calls.DeveloperAgent.assert_called_once()
+    calls.TestRunner.assert_not_called()
+    event, = [event for event in events if event["event"] == "error" and event["stage"] == "QA"]
+    assert event["stage"] == "QA"
+    assert event["category"] == category
+    assert event["detail"] == qa_error_category(error)[1]
+    assert event["message"] == f"QA failed [{category}]. {event['detail']}"
+    assert event["message"] in result["logs"]
+    emitted = json.dumps([result["logs"], events]) + caplog.text
+    for secret in ("private-test-id", "private-key", "private-prompt", "private-output"):
+        assert secret not in emitted
+
+
+@pytest.mark.parametrize(
+    "error_type,category",
+    [
+        (shared_llm.LLMConfigurationError, "llm_configuration"),
+        (shared_llm.LLMRequestError, "llm_request"),
+        (SchemaValidationError, "schema_validation"),
+    ],
+)
+@pytest.mark.parametrize("explicit_cause", [True, False])
+def test_qa_error_preserves_underlying_category(monkeypatch, error_type, category, explicit_cause):
+    calls = mock_pipeline(monkeypatch)
+
+    def fail_qa(*args):
+        try:
+            raise error_type("private provider value")
+        except error_type as exc:
+            error = QAAgentError("uses an unknown test id: private-test-id")
+            if explicit_cause:
+                raise error from exc
+            raise error
+
+    calls.QAAgent.side_effect = fail_qa
+    events = []
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    event, = [event for event in events if event["event"] == "error" and event["stage"] == "QA"]
+    assert event["stage"] == "QA"
+    assert event["category"] == category
+    assert event["message"] in result["logs"]
+    assert f"[{category}]" in event["message"]
+    assert "private" not in json.dumps([result["logs"], events])
+    assert result["status"] == "failed"
+    calls.TestRunner.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", ["QA", "Developer"])
+def test_unknown_stage_error_uses_generic_category(monkeypatch, stage):
+    calls = mock_pipeline(monkeypatch)
+    error = RuntimeError("private runtime value") if stage == "QA" else QAAgentError("private-test-id is not valid JSON")
+    getattr(calls, f"{stage}Agent").side_effect = error
+    events = []
+
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    event, = [event for event in events if event["event"] == "error" and event["stage"] == stage]
+    assert event["stage"] == stage
+    assert event["category"] == "stage_failure"
+    assert event["detail"] == "The stage could not complete successfully."
+    assert event["message"] in result["logs"]
+    assert "private" not in json.dumps([result["logs"], events])
+    assert result["status"] == "failed"
+    calls.TestRunner.assert_not_called()
 
 
 def test_feature_order_cumulative_qa_and_final_delivery(feature_pipeline):

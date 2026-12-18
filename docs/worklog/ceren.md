@@ -1,3 +1,12 @@
+## 2026-12-18 – QA aşamasında güvenli hata kategorileri
+- **Sorun:** Athena Library F1'de QA başarısız olduktan sonra genel hata mesajı teşhisi engelledi.
+- **Yapılan:** PR #95'teki QA kategorileri execution log ve callback'e bağlandı. Exception zincirindeki LLM ve şema hata kategorileri önceliğini koruyor.
+- **Dosyalar:** `core/orchestrator.py`, `tests/test_orchestrator.py`, `docs/orchestration.md`, `docs/worklog/ceren.md`.
+- **Commit / PR:** Henüz commit edilmedi.
+- **Test:** Odaklı koşuda 277 test ve 31 alt test geçti. `STREAMLIT_GLOBAL_DEVELOPMENT_MODE=false` ile tam pakette 1046 test ve 290 alt test geçti, 2 test atlandı.
+- **Risk / not:** Kategori teşhise yardımcı olur. QA başarısızlığında akış Runner başlamadan durur.
+- **Limitation (rapor için):** Athena Library canlı LLM ile yeniden çalıştırılmadı.
+
 ## 2026-12-18 – Ara feature no-progress sonrasında final doğrulama
 - **Sorun:** Quizora F1'de çözülemeyen bir test nedeniyle durdu ve kalan feature'lar ile final Reviewer çalışmadı.
 - **Yapılan:** Ara feature'da no-progress doğrulanırsa çözülemeyen testler kimlikleri ve nedenle kaydedilir. Sonraki ara koşular bu testleri çalıştırmaz. Final koşusu orijinal test listesinin tamamını çalıştırır ve Reviewer onayı ister.
