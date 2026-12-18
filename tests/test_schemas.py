@@ -210,6 +210,21 @@ def test_step_without_has_text_stays_without_it():
     assert validate_output("test_cases", _one_step(step))["cases"][0]["steps"][0] == step
 
 
+def test_within_same_test_id_as_step_rejected():
+    # Schema-level mirror of agents/qa.py's own check: this used to be enforced only
+    # by QAAgent's own validation, with no second line of defense if that check were
+    # ever bypassed or regressed (the exact bug that once burned both revision
+    # attempts on a real run before anyone noticed).
+    step = {"op": "click", "test_id": "todo-item", "within": {"test_id": "todo-item", "has_text": "Buy milk"}}
+    with pytest.raises(SchemaValidationError, match=r"within\.test_id.*must not be the same"):
+        validate_output("test_cases", _one_step(step))
+
+
+def test_within_different_test_id_still_valid():
+    step = {"op": "click", "test_id": "delete-btn", "within": {"test_id": "todo-item", "has_text": "Buy milk"}}
+    assert validate_output("test_cases", _one_step(step))["cases"][0]["steps"][0] == step
+
+
 @pytest.mark.parametrize(
     "step, message",
     [
