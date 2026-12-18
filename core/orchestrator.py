@@ -10,7 +10,7 @@ from typing import Callable
 from agents.architect import ArchitectAgent
 from agents.developer import DeveloperAgent
 from agents.manager import ManagerAgent
-from agents.qa import QAAgent
+from agents.qa import QAAgent, QAAgentError, qa_error_category
 from agents.reviewer import ReviewerAgent
 from agents.revision import RevisionAgent
 from core import budgets
@@ -30,6 +30,7 @@ class _StopProject(Exception):
 def _safe_stage_error(stage: str, exc: Exception) -> tuple[str, str]:
     """Classify trusted exception types without reporting exception messages."""
     current = exc
+    qa_error = None
     seen = set()
     while current is not None and id(current) not in seen:
         seen.add(id(current))
@@ -39,7 +40,11 @@ def _safe_stage_error(stage: str, exc: Exception) -> tuple[str, str]:
             return "llm_request", "The language model request failed or returned an unusable response."
         if isinstance(current, SchemaValidationError):
             return "schema_validation", "The output did not match the expected schema."
+        if stage == "QA" and qa_error is None and isinstance(current, QAAgentError):
+            qa_error = current
         current = current.__cause__ or current.__context__
+    if qa_error is not None:
+        return qa_error_category(qa_error)
     if stage == "TestRunner":
         return "browser_execution", "Browser setup or test execution failed."
     return "stage_failure", "The stage could not complete successfully."
@@ -232,7 +237,8 @@ def run_project(
                          category="time_budget", detail="The stage exhausted its available time.")
                     raise _StopProject("Project time budget reached.") from None
                 category, detail = _safe_stage_error(name, exc)
-                emit(name, "error", f"{name} failed. {detail}", category=category, detail=detail)
+                message = f"{name} failed [{category}]. {detail}" if name == "QA" else f"{name} failed. {detail}"
+                emit(name, "error", message, category=category, detail=detail)
                 raise
 
         if name == "Revision":
