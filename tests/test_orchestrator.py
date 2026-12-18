@@ -654,31 +654,147 @@ def test_global_revision_limit_applies_to_final_regression(feature_pipeline):
     assert result["reports"]["test_report"]["passed"] is False
 
 
-def test_same_failure_after_revision_stops_without_second_revision(feature_pipeline):
-    calls, _, _, _ = feature_pipeline
-    # The test itself is wrong: the app is revised, the same case fails with the same message.
-    calls.TestRunner.side_effect = lambda files, cases: make_test_report(False, "step[10]: none did")
-    calls.RevisionAgent.side_effect = [{"files": app(1)}, {"files": app(2)}]
+def fail_first_case(report, message):
+    case = report["cases"][0]
+    case.update(status="failed", message=message)
+    report["passed"] = False
+    report["errors"] = [{"case_id": case["id"], "criterion_id": case["criterion_id"], "message": message}]
+    return report
+
+
+@pytest.mark.parametrize("final_passed,revision_changed", [(True, True), (False, True), (True, False)])
+def test_intermediate_no_progress_defers_failure_until_final(feature_pipeline, final_passed, revision_changed):
+    calls, _, _, details = feature_pipeline
+    passing = calls.TestRunner.side_effect
+
+    def runner(files, cases):
+        report = passing(files, cases)
+        if len(cases) == 1 or not final_passed:
+            return fail_first_case(report, "Same unresolved failure.")
+        return report
+
+    calls.TestRunner.side_effect = runner
+    calls.RevisionAgent.side_effect = [
+        {"files": app(1 if revision_changed else 0)}, {"files": [*app(3), details]},
+    ]
+    calls.ReviewerAgent.side_effect = [{"approved": True, "issues": []}] * 2
     events = []
     result = orchestrator.run_project(REQUEST, on_event=events.append)
 
-    assert result["status"] == "stopped"
-    assert calls.RevisionAgent.call_count == 1
-    decisions = [e["reason"] for e in events if e["event"] == "decision"]
-    assert decisions[-1] == "Stop: the last revision made no progress."
-    assert "Revision made no progress." in result["logs"]
+    assert result["status"] == ("success" if final_passed else "stopped"), result["logs"]
+    assert calls.DeveloperAgent.call_count == 2
+    assert calls.RevisionAgent.call_count == (1 if final_passed else 2)
+    assert calls.ReviewerAgent.call_count == (1 if final_passed else 2)
+    final_ids = ["F-2:TC-1", "F-1:TC-1"]
+    assert [case["id"] for case in result["reports"]["test_cases"]["cases"]] == final_ids
+    for call in calls.TestRunner.call_args_list[2:]:
+        assert [case["id"] for case in call.args[1]] == final_ids
+    assert result["reports"]["test_report"]["passed"] is final_passed
+
+    first, final = result["reports"]["feature_metrics"]
+    assert first["feature_tests"] == {"passed": 0, "failed": 1, "total": 1}
+    assert first["deferred_tests"] == [
+        {"test_id": "F-2:TC-1", "criterion_id": "AC-1", "reason": "Revision made no progress."},
+    ]
+    assert final["regression_tests"] == {"passed": int(final_passed), "failed": int(not final_passed), "total": 1}
+    metrics_event = next(e for e in events if e["event"] == "feature_metrics")
+    assert metrics_event["deferred_tests"] == first["deferred_tests"]
+    decision = next(e for e in events if e["event"] == "decision" and e["reason"].startswith("Continue:"))
+    assert decision["reason"] in result["logs"]
 
 
-def test_revision_without_changes_stops(feature_pipeline):
-    calls, _, _, _ = feature_pipeline
-    failures = iter(make_test_report(False, f"Expected {n}.") for n in range(3))
-    calls.TestRunner.side_effect = lambda files, cases: next(failures)
-    calls.RevisionAgent.side_effect = lambda requirements, architecture, files, *_: {"files": files}
+def test_deferred_failure_does_not_spend_next_feature_revision(feature_pipeline):
+    calls, requirements, _, details = feature_pipeline
+    requirements["acceptance_criteria"].append({"id": "AC-3", "text": "Check final feature."})
+    requirements["features"].append({"id": "F-3", "title": "Final feature", "criteria": ["AC-3"]})
+    first_case = {**CASES[0], "steps": [{"op": "assert_text", "test_id": "count", "equals": "0"}]}
+    calls.QAAgent.side_effect = [
+        [first_case], [{**CASES[0], "criterion_id": "AC-2"}], [{**CASES[0], "criterion_id": "AC-3"}],
+    ]
+    calls.DeveloperAgent.side_effect = [app(0), [*app(2), details], [*app(3), details]]
+    calls.RevisionAgent.side_effect = [{"files": app(1)}]
+    passing = calls.TestRunner.side_effect
+
+    def runner(files, cases):
+        report = passing(files, cases)
+        if files != [*app(3), details] and cases[0]["criterion_id"] == "AC-1":
+            return fail_first_case(report, "Still failing.")
+        return report
+
+    calls.TestRunner.side_effect = runner
+    result = orchestrator.run_project(REQUEST)
+
+    assert (result["status"], result["revisions"]) == ("success", 1), result["logs"]
+    calls.RevisionAgent.assert_called_once()
+    assert calls.DeveloperAgent.call_count == 3
+    assert [[case["criterion_id"] for case in call.args[1]] for call in calls.TestRunner.call_args_list] == [
+        ["AC-1"], ["AC-1"], ["AC-2"], ["AC-1", "AC-2", "AC-3"],
+    ]
+    original = calls.TestRunner.call_args_list[0].args[1][0]
+    assert calls.TestRunner.call_args.args[1][0] == result["reports"]["test_cases"]["cases"][0] == original
+    assert original["steps"][0]["equals"] == "0"
+    assert result["reports"]["feature_metrics"][1]["regression_tests"] == {"passed": 0, "failed": 0, "total": 0}
+    calls.ReviewerAgent.assert_called_once()
+
+
+@pytest.mark.parametrize("same_failure", [True, False])
+def test_intermediate_limit_only_continues_with_confirmed_no_progress(feature_pipeline, same_failure):
+    calls, requirements, _, details = feature_pipeline
+    for index in (3, 4):
+        criterion = f"AC-{index}"
+        requirements["acceptance_criteria"].append({"id": criterion, "text": f"Check page {index}."})
+        requirements["features"].append({"id": f"F-{index}", "title": f"Page {index}", "criteria": [criterion]})
+    calls.QAAgent.side_effect = [
+        CASES, *[[{**CASES[0], "criterion_id": f"AC-{i}"}] for i in (2, 3, 4)]
+    ]
+    calls.DeveloperAgent.side_effect = [app(0), [*app(2), details], [*app(4), details], [*app(5), details]]
+    calls.RevisionAgent.side_effect = [{"files": app(1)}, {"files": [*app(3), details]}]
+    passing = calls.TestRunner.side_effect
+
+    def runner(files, cases):
+        report = passing(files, cases)
+        if len(cases) == 1 and cases[0]["criterion_id"] in ("AC-1", "AC-2"):
+            message = "Still failing."
+            if not same_failure and files == [*app(3), details]:
+                message = "A different failure."
+            return fail_first_case(report, message)
+        return report
+
+    calls.TestRunner.side_effect = runner
+    events = []
+    result = orchestrator.run_project(REQUEST, on_event=events.append)
+
+    assert result["status"] == ("success" if same_failure else "stopped")
+    assert result["revisions"] == calls.RevisionAgent.call_count == 2
+    assert calls.DeveloperAgent.call_count == (4 if same_failure else 2)
+    metrics = result["reports"]["feature_metrics"]
+    assert metrics[0]["deferred_tests"][0]["test_id"] == "F-2:TC-1"
+    if same_failure:
+        assert metrics[1]["deferred_tests"] == [
+            {"test_id": "F-1:TC-1", "criterion_id": "AC-2",
+             "reason": "Revision made no progress. Revision limit reached."},
+        ]
+        assert metrics[2]["regression_tests"] == {"passed": 0, "failed": 0, "total": 0}
+        assert metrics[3]["regression_tests"] == {"passed": 3, "failed": 0, "total": 3}
+        assert [[case["id"] for case in call.args[1]] for call in calls.TestRunner.call_args_list] == [
+            ["F-2:TC-1"], ["F-2:TC-1"], ["F-1:TC-1"], ["F-1:TC-1"], ["F-3:TC-1"],
+            ["F-2:TC-1", "F-1:TC-1", "F-3:TC-1", "F-4:TC-1"],
+        ]
+        calls.ReviewerAgent.assert_called_once()
+    else:
+        assert "deferred_tests" not in metrics[1]
+        assert "Revision limit reached." in result["logs"]
+        calls.ReviewerAgent.assert_not_called()
+
+
+def test_legacy_no_progress_stops_without_deferring(monkeypatch):
+    calls = mock_pipeline(monkeypatch, qa=(False, False), approved=(True, True))
     result = orchestrator.run_project(REQUEST)
 
     assert result["status"] == "stopped"
-    assert calls.RevisionAgent.call_count == 1
+    calls.RevisionAgent.assert_called_once()
     assert "Revision made no progress." in result["logs"]
+    assert "feature_metrics" not in result["reports"]
 
 
 def test_one_deadline_stops_next_feature(feature_pipeline, monkeypatch):

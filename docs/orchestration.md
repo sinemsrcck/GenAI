@@ -173,6 +173,17 @@ a completed extra revision in the execution log and emits a Revision callback
 with event `extra_revision`. It then reruns all cumulative tests and the Reviewer.
 Documentation runs only after the final review and cumulative regression pass.
 
+When an intermediate revision makes no progress, the build proceeds to the
+next feature. The decision log records the reason and number of unresolved
+tests. The feature metrics and callback include a `deferred_tests` list with
+`test_id`, `criterion_id`, and `reason` for each newly deferred test. Deferred
+cases keep their failure counts in the round that deferred them and are skipped
+in subsequent intermediate runs. Final verification runs every original case,
+including deferred cases, and still requires Reviewer approval. A deferred
+failure may be an application defect. Reaching the revision limit alone still
+stops the project. If no progress and the limit coincide during an intermediate
+round, the decision records both and defers the unresolved tests.
+
 With no features or an empty list the legacy two-argument Developer flow is used.
 Developer supports the keyword-only `files` and `feature` arguments and returns
 all files built so far.

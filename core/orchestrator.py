@@ -259,7 +259,9 @@ def run_project(
         for key in ("test_report", "review_report", "revision_decision"):
             reports.pop(key, None)
 
-    def record_feature_metrics(scope: dict, new_cases: list | None, feature_started: float) -> None:
+    def record_feature_metrics(
+        scope: dict, new_cases: list | None, feature_started: float, deferred_tests: list[dict],
+    ) -> None:
         elapsed_seconds = time.monotonic() - feature_started
         report = reports.get("test_report")
         counts = {"feature_tests": None, "regression_tests": None}
@@ -276,13 +278,15 @@ def run_project(
             "elapsed_seconds": elapsed_seconds,
             **counts,
         }
+        if deferred_tests:
+            metrics["deferred_tests"] = deferred_tests
         reports.setdefault("feature_metrics", []).append(metrics)
         tests = counts["feature_tests"]
         summary = f"{tests['passed']}/{tests['total']} feature tests passed" if tests else "no runner report"
         emit("Developer", "feature_metrics",
              f"Feature {scope['id']} took {elapsed_seconds:.3f}s: {summary}.", **deepcopy(metrics))
 
-    def verify(test_cases: list, *, final: bool = True, feature_build: bool = False) -> None:
+    def verify(test_cases: list, *, final: bool = True, feature_build: bool = False) -> list[dict]:
         nonlocal files
         last_revision = {}  # the reports the last revision fixed, and whether it changed files
         while True:
@@ -294,7 +298,7 @@ def run_project(
             ):
                 raise _StopProject("Browser test suite time budget reached.")
             if not final and test_report["passed"]:
-                return
+                return []
             review_report = {"approved": True, "issues": []}
             if final:
                 review_report = stage(
@@ -328,12 +332,26 @@ def run_project(
                 budget_reached=time.monotonic() >= deadline,
                 no_progress=no_progress,
             )
+            deferred = []
+            if not decision["retry"] and feature_build and not final and no_progress:
+                stop_reason = "Revision made no progress."
+                if limit_reached:
+                    stop_reason += " Revision limit reached."
+                deferred = [
+                    {"test_id": case["id"], "criterion_id": case["criterion_id"], "reason": stop_reason}
+                    for case in test_report["cases"] if case["status"] == "failed"
+                ]
+                if deferred:
+                    reason = (f"Continue: {stop_reason} Deferred {len(deferred)} unresolved test(s) "
+                              "until final verification.")
             reports["revision_decision"] = {"retry": decision["retry"], "reason": reason}
             emit("RevisionPolicy", "decision", reason, retry=decision["retry"], reason=reason)
             check_time()
+            if deferred:
+                return deferred
             if not decision["retry"]:
                 if test_report["passed"] and review_report["approved"]:
-                    break
+                    return []
                 if limit_reached:
                     raise _StopProject("Revision limit reached.")
                 if no_progress:
@@ -382,6 +400,7 @@ def run_project(
             verify(reports["test_cases"]["cases"])
         else:
             test_cases = []
+            deferred_test_ids = set()
             for index, scope in enumerate(scopes):
                 check_time()
                 feature_started = time.monotonic()
@@ -398,15 +417,20 @@ def run_project(
                     return _validate_feature_files(output, files, architecture, complete=final)
 
                 new_cases = None
+                deferred_tests = []
                 try:
                     files = stage("Developer", develop_feature)
                     clear_file_reports()
                     new_cases = stage("QA", _feature_test_cases, model, requirements, architecture, files, scope)
                     test_cases = test_cases + new_cases
                     reports["test_cases"] = {"cases": list(test_cases)}
-                    verify(test_cases, final=final, feature_build=True)
+                    active_cases = test_cases if final else [
+                        case for case in test_cases if case["id"] not in deferred_test_ids
+                    ]
+                    deferred_tests = verify(active_cases, final=final, feature_build=True)
+                    deferred_test_ids.update(case["test_id"] for case in deferred_tests)
                 finally:
-                    record_feature_metrics(scope, new_cases, feature_started)
+                    record_feature_metrics(scope, new_cases, feature_started, deferred_tests)
 
         if documentation is None:
             emit("Documentation", "skipped", "Documentation skipped. No integration was supplied.")
