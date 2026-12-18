@@ -757,5 +757,60 @@ class TestStepHasText(unittest.TestCase):
         self.assertIn("step[0] (click) timed out", report["cases"][0]["message"])
 
 
+def _options_page(markup):
+    """A radio group built from ``markup`` (with {text}) and a task row with a plain checkbox."""
+    options = "".join(markup.format(text=text) for text in ("Earth", "Mars"))
+    return [{"path": "index.html", "content": f"""<!DOCTYPE html><html><body>
+<fieldset><legend>Planet</legend>{options}</fieldset><p data-testid="picked"></p>
+<ul><li data-testid="task-item"><label><input type="checkbox" data-testid="task-check"><span>Buy milk</span></label></li></ul>
+<script>
+  document.querySelector('fieldset').addEventListener('change', function (event) {{
+    document.querySelector('[data-testid=picked]').textContent = event.target.value;
+  }});
+</script></body></html>"""}]
+
+
+class TestOptionTextPlacement(unittest.TestCase):
+    """Real Chromium: where the Developer prompts put the test id of an option with its own
+    text (developer_html.txt, developer_js.txt), so that has_text finds it."""
+
+    INPUT = '<input type="radio" name="planet" value="{text}">'
+    PICK = [{"op": "click", "test_id": "option", "has_text": "Mars"},
+            {"op": "assert_text", "test_id": "picked", "equals": "Mars"},
+            {"op": "assert_checked", "test_id": "option", "has_text": "Mars", "checked": True},
+            {"op": "assert_checked", "test_id": "option", "has_text": "Earth", "checked": False}]
+
+    def run_steps(self, markup, steps):
+        case = {"id": "TC-1", "criterion_id": "AC-1", "description": "d", "steps": steps}
+        return runner().run(_options_page(markup), [case])["cases"][0]
+
+    def test_id_on_the_label_or_its_text_selects_the_native_radio(self):
+        for markup in ('<label data-testid="option">' + self.INPUT + "<span>{text}</span></label>",
+                       "<label>" + self.INPUT + '<span data-testid="option">{text}</span></label>',
+                       "<label>" + self.INPUT + '<b>A</b> <span data-testid="option">{text}</span></label>'):
+            with self.subTest(markup=markup):
+                case = self.run_steps(markup, self.PICK)
+                self.assertEqual(case["status"], "passed", case["message"])
+
+    def test_id_on_the_input_or_next_to_a_prefix_is_not_found(self):
+        for markup in ("<label>" + self.INPUT.replace("<input", '<input data-testid="option"') + "{text}</label>",
+                       '<label data-testid="option">' + self.INPUT + "<b>A</b> {text}</label>"):
+            with self.subTest(markup=markup):
+                case = self.run_steps(markup, [{"op": "assert_count", "test_id": "option", "equals": 2},
+                                               {"op": "assert_count", "test_id": "option", "has_text": "Mars", "equals": 0}])
+                self.assertEqual(case["status"], "passed", case["message"])
+
+    def test_checkbox_in_a_list_row_keeps_its_id_on_the_input(self):
+        row = {"test_id": "task-item", "has_text": "Buy milk"}
+        case = self.run_steps("{text}", [
+            {"op": "check", "test_id": "task-check", "within": row},
+            {"op": "assert_checked", "test_id": "task-check", "checked": True},
+            {"op": "uncheck", "test_id": "task-check", "within": row},
+            {"op": "assert_checked", "test_id": "task-check", "checked": False},
+            {"op": "press", "test_id": "task-check", "key": "Space"},
+            {"op": "assert_checked", "test_id": "task-check", "checked": True}])
+        self.assertEqual(case["status"], "passed", case["message"])
+
+
 if __name__ == "__main__":
     unittest.main()

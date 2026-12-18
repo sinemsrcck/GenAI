@@ -186,8 +186,9 @@ def generate_file(
     An answer that was cut off (no end marker, or LLMTruncatedResponseError) is an invalid answer: it
     uses this same retry, with a request for shorter code.
 
-    Returns None only for a NO CHANGE answer with ``allow_no_change=True``. An LLM call that fails is
-    never retried here; its exception is kept as ``__cause__``.
+    Returns None only for a NO CHANGE answer with ``allow_no_change=True``: the caller keeps its old file.
+    NO CHANGE as the retry's answer keeps a first version that has no required findings instead. An LLM
+    call that fails is never retried here; its exception is kept as ``__cause__``.
     """
     usable = []  # (number of findings, content) of answers without required findings
     problems = []
@@ -209,6 +210,11 @@ def generate_file(
             raise
         else:
             if content is None:
+                if usable:
+                    break  # "no change" to the first version, not to the old file
+                if problems and last_error is None:
+                    _logger.warning("%s: the retry answered NO CHANGE; the rejected version is dropped: %s",
+                                    path, problems[0])
                 return None
             findings = list(check(content)) if check is not None else []
             if not findings:
@@ -217,7 +223,8 @@ def generate_file(
                 usable.append((len(findings), content, findings))
             messages = [f.message for f in findings]
             problems.append("; ".join(messages))
-            retry_prompt = _retry_prompt(prompt, messages, previous=content, path=path)
+            retry_prompt = _retry_prompt(prompt, messages, previous=content, path=path,
+                                         allow_no_change=allow_no_change)
             last_error = None
         if attempt == 1:
             prompt = retry_prompt
@@ -246,7 +253,7 @@ def _call(llm: LLMCallable, prompt: str) -> str:
 
 
 def _retry_prompt(prompt: str, problems: list, *, truncated: bool = False,
-                  previous: Optional[str] = None, path: str = "") -> str:
+                  previous: Optional[str] = None, path: str = "", allow_no_change: bool = False) -> str:
     listed = "\n".join(f"- {p}" for p in problems)
     if len(listed) > _MAX_ERROR_CHARS:
         listed = listed[:_MAX_ERROR_CHARS] + "..."
@@ -260,6 +267,9 @@ def _retry_prompt(prompt: str, problems: list, *, truncated: bool = False,
                      "keep fixed data complete: every item and value, in the same order.")
     elif previous is not None:
         parts.append("Fix these problems and keep everything else as it is.")
+        if allow_no_change:
+            parts.append("If you answer NO CHANGE now, your previous version is kept, unless it still has a required "
+                         "problem (such as a removed data-testid); then it is rejected.")
     parts.append("Answer again with the complete file, from the first marker line to the last one, "
                  "following every rule above.")
     return "\n\n".join(parts)

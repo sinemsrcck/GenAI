@@ -158,6 +158,28 @@ class TestSuccessfulRevision(RevisionAgentTestBase):
         self.assertEqual(result["changes"], [])
         self.assertEqual(result["files"], CURRENT_FILES)
 
+    def test_no_change_in_the_retry_keeps_a_usable_fix(self):
+        fixed = FIXED_APP_JS + "\ndocument.getElementById('maybe');"
+        llm = FakeLLM({"index.html": None, "app.js": [fixed, None]})
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            result = self.run_agent(llm)
+        self.assertEqual(llm.requested, ["index.html", "app.js", "app.js"])
+        self.assertIn("app.js: accepted with 1 unconfirmed finding(s)", logs.output[0])
+        self.assertNotIn("If you answer NO CHANGE now", llm.prompts[1])
+        self.assertIn("If you answer NO CHANGE now, your previous version is kept", llm.prompts[2])
+        self.assertEqual(result["changed_paths"], ["app.js"])
+        self.assertEqual(result["files"][2]["content"], fixed)
+
+    def test_no_change_in_the_retry_never_keeps_a_fix_that_lost_a_test_id(self):
+        broken = FIXED_INDEX_HTML.replace(' data-testid="todo-input"', "")
+        llm = FakeLLM({"index.html": [broken, None], "app.js": FIXED_APP_JS})
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            result = self.run_agent(llm)
+        self.assertEqual(llm.requested, ["index.html", "index.html", "app.js"])
+        self.assertEqual(result["changed_paths"], ["app.js"])
+        self.assertEqual(result["files"][0]["content"], INDEX_HTML)
+        self.assertIn('data-testid="todo-input"', logs.output[0])
+
     def test_raw_code_needs_no_escaping(self):
         js = 'const s = "a \\"quoted\\" {{X}}";\nconst re = /\\d+\\n/;'
         result = self.run_agent(FakeLLM({"index.html": None, "app.js": js}))

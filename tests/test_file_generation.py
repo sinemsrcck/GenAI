@@ -93,6 +93,8 @@ class TestParseFileOutput(unittest.TestCase):
 
 
 class TestGenerateFile(unittest.TestCase):
+    NO_CHANGE_NOW = ("If you answer NO CHANGE now, your previous version is kept, unless it still has a required problem "
+                     "(such as a removed data-testid); then it is rejected.")
     GOOD = file_answer("app.js", "good();")
 
     def run_with(self, *answers, **kwargs):
@@ -212,6 +214,39 @@ class TestGenerateFile(unittest.TestCase):
 
     def test_no_change(self):
         self.assertIsNone(self.run_with("<<<NO CHANGE app.js>>>", allow_no_change=True))
+
+    def no_change_retry(self, first, findings=()):
+        return self.run_with(first, "<<<NO CHANGE app.js>>>", allow_no_change=True, check=lambda content: findings)
+
+    def test_no_change_in_the_retry_keeps_a_usable_first_version(self):
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            self.assertEqual(self.no_change_retry(self.GOOD, [Finding("maybe")]), "good();")
+        self.assertIn("accepted with 1 unconfirmed finding(s): maybe", logs.output[0])
+        self.assertEqual(self.llm.call_count, 2)
+        self.assertNotIn(self.NO_CHANGE_NOW, self.prompt(0))
+        self.assertIn(self.NO_CHANGE_NOW, self.prompt(1))
+
+    def test_no_change_in_the_retry_never_accepts_a_required_finding(self):
+        findings = [Finding("maybe"), Finding("test id lost", required=True)]
+        with self.assertLogs("agents.file_generation", "WARNING") as logs:
+            self.assertIsNone(self.no_change_retry(self.GOOD, findings))
+        self.assertIn("rejected version is dropped", logs.output[0])
+        self.assertIn("test id lost", logs.output[0])
+        self.assertEqual(self.llm.call_count, 2)
+        self.assertIn(self.NO_CHANGE_NOW, self.prompt(1))
+
+    def test_no_change_after_an_unreadable_answer_is_a_normal_answer(self):
+        for first in ("garbage", self.GOOD[:-5], LLMTruncatedResponseError("limit")):
+            with self.subTest(first=first), self.assertNoLogs("agents.file_generation", "WARNING"):
+                self.assertIsNone(self.no_change_retry(first))
+            self.assertEqual(self.llm.call_count, 2)
+            self.assertNotIn("If you answer NO CHANGE now", self.prompt(1))  # there is no version to keep
+
+    def test_no_change_in_the_retry_is_invalid_where_it_is_not_allowed(self):
+        with self.assertRaises(FileGenerationError) as ctx:
+            self.run_with(self.GOOD, "<<<NO CHANGE app.js>>>", check=lambda c: [Finding("test id lost", required=True)])
+        self.assertIn("test id lost", str(ctx.exception))
+        self.assertNotIn("NO CHANGE", self.prompt(1))
 
     def test_long_problem_list_is_shortened(self):
         self.checked({"v1": [Finding("x" * 9000)]}, "v1", "v2")
