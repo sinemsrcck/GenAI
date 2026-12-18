@@ -9,6 +9,40 @@ Benim kodum değil; sadece birleştirdiğim PR'lar.
 - Dallara `main` birleştirme (güncelleme) commit'leri: 40e1d0f, 2f6bc12, b5dca51, 3bbb34b.
 - Her PR için şema uyumu kontrolünün ayrıntısı git'te görünmüyor: ?
 
+## 2026-12-18 – Manager: sabit veri, ekran formatı, alan başına boş-alan kriteri
+- **Sorun:** Quizora koşusunda soru/şık listesi `description`'a taşınmadı, "%" formatı belirsizdi ve zorunlu alanlar tek kritere birleştirildi.
+- **Yapılan:**
+  - `prompts/manager.txt`: yeni "Fixed data:" kuralı; "Counts" kuralına ekran formatı cümlesi; "Required fields" kuralına alan başına ayrı boş-alan kriteri cümlesi.
+  - `tests/test_manager.py`'a prompt testi.
+- **Dosyalar:** `prompts/manager.txt`, `tests/test_manager.py`
+- **Commit / PR:** henüz commit edilmedi / PR henüz açılmadı
+- **Test:** `python -m pytest tests/test_manager.py -q` → 84 passed.
+- **Risk / not:** Şema değişikliği yok. Kriter sayısı artabilir ("12 to 20 criteria" ile gerilim).
+- **Limitation (rapor için):** Gerçek LLM ile henüz doğrulanmadı.
+
+## 2026-12-18 – Başarısız/durdurulmuş koşuların dosyalarını kaydetme
+- **Sorun:** Başarısız veya durdurulmuş koşuların dosyaları kaydedilmiyordu (Elifnaz'ın görevi, onun onayıyla ben yaptım).
+- **Yapılan:**
+  - `app.py`'de başarı yolu `_export_application`'a taşındı.
+  - Başarısız/durdurulmuş koşularda dosyalar `application/` altına yazılıyor ve ayrı partial ZIP indirilebiliyor.
+- **Dosyalar:** `app.py`, `tests/test_streamlit_ui.py`
+- **Commit / PR:** aac083c / #75 (merge edildi, 5e65aff)
+- **Test:** `test_streamlit_ui` 19 passed; `main` ile birlikte full suite 940 passed, 2 skipped.
+- **Risk / not:** -
+- **Limitation (rapor için):** -
+
+## 2026-12-18 – LLM varsayılan timeout 120
+- **Sorun:** Varsayılan LLM timeout'u 30 sn idi (Ceren'in görevi, onun yerine ben yaptım).
+- **Yapılan:**
+  - `core/llm.py` ve `.env.example`'da 30 → 120.
+  - Retry etkisi `.env.example` ve `docs/orchestration.md`'de açıklandı; yeni test.
+  - Retry/fallback akışı incelendi, değişiklik gerekmedi.
+- **Dosyalar:** `core/llm.py`, `.env.example`, `docs/orchestration.md`, `tests/test_llm.py`
+- **Commit / PR:** 960085f / #72 (merge edildi, f631ab5)
+- **Test:** `test_llm` + `test_orchestrator` 143 passed; full suite 888 passed, 2 skipped.
+- **Risk / not:** Daha uzun timeout, retry'larla birlikte bekleme süresini uzatabilir.
+- **Limitation (rapor için):** -
+
 ## 2026-12-18 – Architect: tekrarlanan öğe metni + isteğe bağlı gösterilen kontroller
 - **Sorun:** Tekrarlanan öğelerden (cevap seçeneği, sekme) belirli birini seçmek için QA'nın ayırt edici bir ipucu yoktu; sekme/modal açan kontroller için test id kuralı yoktu.
 - **Yapılan:**

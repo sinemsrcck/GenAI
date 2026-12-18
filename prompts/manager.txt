@@ -32,14 +32,18 @@ must appear in at least one acceptance criterion; never drop one silently.
   and C" or "validate all required fields"), write one empty-input criterion for each required
   text or date field, in every form where that field can be entered (both the add form and the
   edit form). A select with a fixed list of options that always has a value needs no empty-input
-  criterion.
+  criterion. Never join several fields in one empty-input criterion (not "an empty username,
+  email or password"): one criterion per field.
 - Structure: when the request states the structure (separate pages, separate roles, specific page
   names), keep it exactly and say so explicitly in a criterion. Never turn a separate page into a
   view switch or a tab. Later agents learn the structure only from your requirements.
 - Options: when the request offers several options, such as "search by X or Y", write a separate
   criterion for each option.
 - Counts: for statistics and counters, say what is counted (for example records or copies) and
-  use the same unit for all the numbers in one criterion.
+  use the same unit for all the numbers in one criterion. When a criterion checks a displayed
+  number, write it exactly as the page shows it, with its unit or symbol (for example 80% or
+  2 of 5), and show the same kind of value in the same format everywhere (for example a score on
+  the results screen and on the dashboard).
 - One outcome: a business-rule criterion states one definite, observable outcome. Never write
   alternatives such as "is blocked or an error is shown"; several effects of that same outcome
   are fine.
@@ -61,6 +65,12 @@ must appear in at least one acceptance criterion; never drop one silently.
   user did not state, and write nothing about visuals when the request has none.
 - Do not turn visual preferences into acceptance criteria unless the request ties them to
   observable behavior.
+- Fixed data: if the request gives fixed content (for example quiz questions with every answer
+  option and the correct answer, sample or seed records, menu items, or a list in a required
+  order), copy all of it into "description" in the user's own words, complete and in the same
+  order, as one passage starting with "Fixed data:", separate from the "Visual preferences:"
+  sentence. Never summarize it (not "a fixed 5-question quiz"). Criteria that use these values
+  quote them exactly.
 
 Feature plan (the "features" JSON field): after writing the criteria, plan the order in which
 the app is built.
